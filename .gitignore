@@ -8,3 +8,10 @@ __pycache__/
 *_bak-*
 .venv.bak-*
 
+
+# 2026-12-06 仓库治理：可再生成物不入库
+.venv/
+dist/
+node_modules/
+*.log
+*.bak
