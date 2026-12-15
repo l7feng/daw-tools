@@ -1,6 +1,8 @@
 # DAW Tools
 
-Windows 原生 DAW 开发版 0.1.6。唯一计划与状态：`D:/1-个人知识库_Vault/5-领域-A/06-软件制作/79-DAW Tools/Documentation.md`。
+Windows 原生 DAW 开发版 0.1.8。唯一计划与状态：`D:/1-个人知识库_Vault/5-领域-A/06-软件制作/79-DAW Tools/Documentation.md`。
+
+运行数据统一在 `D:/Apps/dawtools/data/`：工作区由启动参数 `--workspace` 指定（现行 `D:/Apps/dawtools/data/workspace`），界面布局写 `D:/Apps/dawtools/data/user-gui-layout.xml`；`STUDIO_SOURCE_ROOT` 只是编译期源码路径，用于子进程路径校验，不承载运行数据。
 
 不参考旧软件轨道模板；支持保存用户自行建立的无媒体模板，保留用户轨道、路由、内置处理器和VST3状态。启动为空白工程。
 

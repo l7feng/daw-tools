@@ -4,6 +4,8 @@
 
 | 日期 | 提交 | 说明 |
 | --- | --- | --- |
+| 2026-12-15 | 未提交 | 数据根迁到 `D:\Apps\dawtools\data`（0.1.9）：`CMakeLists.txt` 的缓存变量 `STUDIO_DATA_ROOT` 默认值改为 `D:/Apps/dawtools/data`（同名编译宏随之改变，`build/editor` 的 CMakeCache 旧值已重置重配）；`workbench.cpp` 的 `--workspace` 校验仍按「源码 `build/` 或数据根下」；工作区 9 文件 / 62,047 B 迁至 `D:\Apps\dawtools\data`，逐文件 SHA-256 全等，旧目录备份后删除；`studioVersion`、`getApplicationVersion`、`project()` 与 `juce_add_gui_app` 版本升 0.1.9；快捷方式 `--workspace` 改指 `D:\Apps\dawtools\data\workspace` |
+| 2026-12-15 | 未提交 | 运行数据统一到 `D:\Apps\dawtools\data`（0.1.8）：`CMakeLists.txt` 新增缓存变量 `STUDIO_DATA_ROOT`（默认 `D:/Apps/dawtools/data`）并注入同名编译宏，界面布局文件改由数据根读写（原写死指向源码树）；`workbench.cpp` 的 `--workspace` 校验由「仅限源码 `build/` 下」放宽为「源码 `build/` 或数据根下」；工作区由 `build/editor/ws` 迁至 `D:\Apps\dawtools\data\workspace`（8 文件 / 61,908 字节，逐文件 SHA-256 一致），布局文件迁至 `D:\Apps\dawtools\data\user-gui-layout.xml`；`studioVersion` 与界面版本标识升 0.1.8；桌面快捷方式工作区参数改指新路径。`STUDIO_SOURCE_ROOT` 仍指向源码仓，仅用于子进程路径校验 |
 | 2026-11-05 | `36c4908` | 文件属性：补 COMPANY_NAME 为 l7feng |
 | 2026-11-05 | `9f4f769` | 产品名统一为 DAW Tools 并接入程序图标 |
 | 2026-11-01 | `6beb90f` | Stabilize GUI zoom gestures and isolate time selections |

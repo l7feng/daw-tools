@@ -1,16 +1,11 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0.."
-
-call "D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\VC\Auxiliary\Build\vcvars64.bat"
-
+call "%~dp0env-msvc.cmd"
 if errorlevel 1 exit /b 1
-
-"D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -S . -B build/platform -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="D:/Ai-Files/Tools/BuildEnv/vs2022-cpp/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe"
-
+call "%VCVARS%"
 if errorlevel 1 exit /b 1
-
-"D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --build build/platform
-
-
+"%CMAKE_EXE%" -S . -B build/platform -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="%NINJA_EXE_FWD%"
+if errorlevel 1 exit /b 1
+"%CMAKE_EXE%" --build build/platform
 exit /b %errorlevel%

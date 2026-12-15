@@ -1,18 +1,13 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0.."
-
-"D:\Ai-Files\Tools\BuildEnv\py312\python.exe" scripts\prepare-validation.py
+call "%~dp0env-msvc.cmd"
 if errorlevel 1 exit /b 1
-call "D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\VC\Auxiliary\Build\vcvars64.bat"
-
+"%PYTHON_EXE%" scripts\prepare-validation.py
 if errorlevel 1 exit /b 1
-
-"D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -S . -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_BUILD_ENGINE=ON -DCMAKE_MAKE_PROGRAM="D:/Ai-Files/Tools/BuildEnv/vs2022-cpp/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe"
-
+call "%VCVARS%"
 if errorlevel 1 exit /b 1
-
-"D:\Ai-Files\Tools\BuildEnv\vs2022-cpp\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --build build/editor --target DawTools StudioTestGain_VST3 -j 4
-
-
+"%CMAKE_EXE%" -S . -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_BUILD_ENGINE=ON -DCMAKE_MAKE_PROGRAM="%NINJA_EXE_FWD%"
+if errorlevel 1 exit /b 1
+"%CMAKE_EXE%" --build build/editor --target DawTools StudioTestGain_VST3 -j 4
 exit /b %errorlevel%
