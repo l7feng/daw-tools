@@ -2,11 +2,11 @@
 
 本文件给后续接手的人/Agent 使用，只写现状与硬约束；面向使用者的口径见 [`README.md`](README.md)。
 
-Windows 原生 DAW 开发版：C++20 + JUCE（锁定提交）+ Tracktion Engine 3.2.0，CMake + Ninja 构建，界面为自绘 Win32/Direct2D 工作台。当前版本 `0.1.9`，仍是开发增量，完整 DAW 未完成。
+Windows 原生 DAW 开发版：C++20 + JUCE（锁定提交）+ Tracktion Engine 3.2.0，CMake + Ninja 构建，界面为自绘 Win32/Direct2D 工作台。当前版本 `0.2.0`（Pro Tools 借鉴首批，标签 `v0.2.0`），仍是开发增量，完整 DAW 未完成。
 
 ## 目录职责
 
-- `src/`：C++ 源码——`workbench.cpp`（JUCE 应用入口、版本号 `getApplicationVersion()`、GUI 与命令分发）、`editor.hpp`（时间线与编辑；Pro Tools 借鉴首批起内含 `CommandSpec` 命令注册表、`TimeRange`、四编辑模式与工具栏接线）、`edit_policy.hpp`（编辑决策纯函数，无窗口依赖：网格/吸附换算、Shuffle 拖拽与删除规划、Spot 起点解析、Smart Tool 三区命中、Tab 边界跳转）、`session.hpp`（工程与轨道；含 `heal` 复原切分、`clipBoundaries`、`applyShuffle`/`removeWithRipple`）、`plugin_chain.hpp` / `plugin_panel.hpp` / `plugin_scan.hpp`（VST3 链与隔离扫描）、`stem_job.hpp` / `export_job.hpp`（分轨与导出）、`render_guard.hpp` / `input_watch.hpp` / `staging_copy.hpp`（渲染保护与提交）、`platform_probe.cpp`（设备探针）、`i18n.hpp`。
+- `src/`：C++ 源码——`workbench.cpp`（JUCE 应用入口、版本号 `getApplicationVersion()`、GUI 与命令分发）、`editor.hpp`（时间线与编辑；Pro Tools 借鉴首批起内含 `CommandSpec` 命令注册表、`TimeRange`、四编辑模式与工具栏接线）、`edit_policy.hpp`（编辑决策纯函数，无窗口依赖：网格/吸附换算、Shuffle 拖拽与删除规划、Spot 起点解析、Smart Tool 三区命中、Tab 边界跳转）、`version.hpp`（版本单一来源 `kAppVersion`，由 CMake 编译宏 `DAWTOOLS_VERSION` 注入）、`session.hpp`（工程与轨道；含 `heal` 复原切分、`clipBoundaries`、`applyShuffle`/`removeWithRipple`）、`plugin_chain.hpp` / `plugin_panel.hpp` / `plugin_scan.hpp`（VST3 链与隔离扫描）、`stem_job.hpp` / `export_job.hpp`（分轨与导出）、`render_guard.hpp` / `input_watch.hpp` / `staging_copy.hpp`（渲染保护与提交）、`platform_probe.cpp`（设备探针）、`i18n.hpp`。
 - `tests/`：C++ 离线用例头文件（`offline_cases.hpp`、`editor_cases.hpp`、`mixer_cases.hpp`、`export_cases.hpp`、`edit_policy_cases.hpp`（命令注册表与编辑纯函数/Shuffle/Spot/Smart 区域/边界/heal，挂 `--self-test`，写 `edit-policy-result.json`）、`freeze_*`、`stem_*`、`pdc_*`、`plugin_*` 等）、确定性测试插件（`gain_fixture.cpp`、`delay_fixture.cpp`、`scan_fault_fixture.cpp`）、`isolated_main.cpp`、`backend/`（后端与设备验证程序）、`test_scan_supervisor.py`（扫描监督程序故障注入）。
 - `scripts/`：唯一运行入口目录——`build-platform.cmd`、`build-engine.cmd`、`build-editor.cmd`、`build-verified.cmd`、`build-backend.cmd`、`build-workbench.cmd`、`build-midi.cmd`、`env-msvc.cmd`（定位本机 VS 2022 工具链）、`run-workbench.py`、`open-gui.py`、`run-backend.py`、`run-device.py`、`run-realtime.py`、`run-midi.py`、`run-validation.py`、`prepare-validation.py`、`scan-plugins.py`、`restore-asio.py` 及 `test-*.py` 验收脚本。
 - `assets/`：`brand.png`、`icons/`（`app.png` / `app.ico` / `app.svg`）、`generate_icon.py`。
@@ -55,7 +55,7 @@ Windows 原生 DAW 开发版：C++20 + JUCE（锁定提交）+ Tracktion Engine 
 ## 版本与发版
 
 - SemVer（`MAJOR.MINOR.PATCH`）：日常开发不动版本号，更新交付版才发版。
-- 版本同步点：`CMakeLists.txt` 的 `project(DawTools VERSION …)` 与 `juce_add_gui_app(DawTools … VERSION …)`、`src/workbench.cpp::getApplicationVersion()`、`CHANGELOG.md`、Windows 文件属性；界面上的版本标识同批更新。
+- 版本同步点：`CMakeLists.txt` 的 `project(DawTools VERSION …)`（`juce_add_gui_app` 用 `${PROJECT_VERSION}` 跟随，`DAWTOOLS_VERSION` 编译宏与 `src/version.hpp` 的 `kAppVersion` 由它注入）、`src/workbench.cpp::getApplicationVersion()`、`session.hpp` 的 `studioVersion`、界面右下角版本标签（三者均读 `kAppVersion`，不再硬编码）、`CHANGELOG.md`、Windows 文件属性；发版时只改 `project(... VERSION ...)` 一处并同步 `CHANGELOG.md` 与发版说明。
 - `CHANGELOG.md` 为表格形态（日期 / 提交 / 说明），最新在上；未提交条目以"未提交"标注。
 - 发布顺序：构建 → 离线回归 → 校验产物（退出码、字节数、修改时间、SHA256）→ 备份旧版 → 覆盖 `D:\Apps\dawtools\app\` → 重算 `SHA256SUMS.txt` → 回报。
 - 覆盖失败或 exe 被占用时中止并如实回报，不结束用户进程；不提供热更新，改版后须重开窗口。
@@ -83,5 +83,5 @@ Windows 原生 DAW 开发版：C++20 + JUCE（锁定提交）+ Tracktion Engine 
 - 插件 UI 验证：`D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/run-workbench.py --editor --verified --plugin-ui-test`。
 - 隔离插件扫描：`python scripts/scan-plugins.py "<插件.vst3>" --timeout 20`；监督程序自测：`python tests/test_scan_supervisor.py`。
 - 打开开发界面：`D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/open-gui.py --verified`（只用于人工目视，不自动执行）。
-- 测试基线：**未验证**。本机无 `build/` 目录，跑回归需先全量编译 JUCE + tracktion_engine，本次未执行；上一次结论不得直接引用为当前基线。
+- 测试基线（2026-12-22，WORK-I9，`main@v0.2.0`）：`build/editor` 已全量构建；三条回归 exit 0——离线（`--editor --verified`，edit-policy 215 / editor 31 / mixer 21 / export 3）、`--workspace-ui-test` 119、`--interaction-ui-test` 22（300 轮 2400 次编辑、10 次重开、音频误差 0.0）。`--plugin-ui-test` 需先 `scripts/build-backend.cmd` 生成 `build/backend/StudioScanCrash_artefacts` 夹具，本机尚未构建，暂不可用。
 - 收尾：清掉 `build/native-validation/` 的一次性报告与临时脚本，仓库内不留构建产物。

@@ -1,6 +1,6 @@
 # DAW Tools
 
-Windows 原生 DAW 开发版 0.1.9（`main` 已并入 Pro Tools 借鉴首批 5 项，未发版；确认发版后按 SemVer 升 0.2.0）。唯一计划与状态：`D:/1-个人知识库_Vault/5-领域-A/06-软件制作/79-DAW Tools/Documentation.md`。
+Windows 原生 DAW 开发版 0.2.0（Pro Tools 借鉴首批已发版，标签 `v0.2.0`）。唯一计划与状态：`D:/1-个人知识库_Vault/5-领域-A/06-软件制作/79-DAW Tools/Documentation.md`。
 
 运行数据统一在 `D:/Apps/dawtools/data/`：工作区由启动参数 `--workspace` 指定（现行 `D:/Apps/dawtools/data/workspace`），界面布局写 `D:/Apps/dawtools/data/user-gui-layout.xml`；`STUDIO_SOURCE_ROOT` 只是编译期源码路径，用于子进程路径校验，不承载运行数据。
 
@@ -19,7 +19,7 @@ D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/run-workbench.py --e
 D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/open-gui.py --verified
 ```
 
-Verified入口复用同一源码和构建对象，单独链接`DAW Tools Verified.exe`，保护可能被占用的默认EXE。Windows 文件属性为 0.1.9；界面右下角版本标签仍是旧硬编码 `v0.1.8`（与 0.1.9 漂移，按 03 计划 D11 在确认发版升 0.2.0 时统一来源），不热更新旧窗口。主工具栏“插件链”支持轨道/Master、明确选定VST3扫描、插入/旁通/移除/重排、编辑器与同身份缺失修复。只加载记录的二进制路径/身份，拒绝按名称静默替换。修复前保留恢复点。
+Verified入口复用同一源码和构建对象，单独链接`DAW Tools Verified.exe`，保护可能被占用的默认EXE。Windows 文件属性与界面右下角版本标签均为 0.2.0（同为 `src/version.hpp` 的 `kAppVersion`，由 `CMakeLists.txt` 的 `project(DawTools VERSION …)` 经编译宏 `DAWTOOLS_VERSION` 注入），不热更新旧窗口。主工具栏“插件链”支持轨道/Master、明确选定VST3扫描、插入/旁通/移除/重排、编辑器与同身份缺失修复。只加载记录的二进制路径/身份，拒绝按名称静默替换。修复前保留恢复点。
 
 原生窗口/按钮回调自动验证与Windows真实输入分别记录；文件选择器文本输入的Computer Use验证未完成，不把回调测试冒充完整鼠标键盘验收。测试使用离线或Hosted软件设备，未重启真实设备长测。
 
@@ -56,7 +56,7 @@ D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/run-workbench.py --e
 
 界面数字位置均为 48kHz 采样数。选择片段后可移动、向内裁剪、切分、复制、增益/淡化；交叉淡化作用于当前片段与同轨的下一个部分重叠片段。导出使用“起点—终点”字段，选择 PCM24 或 Float32；任务开始时固定工程快照，后续编辑不影响本次结果。目标存在时拒绝覆盖，取消和失败保留任务目录中的证据，不生成成功目标。
 
-### 编辑模式、工具与快捷键（Pro Tools 借鉴首批，未发版）
+### 编辑模式、工具与快捷键（Pro Tools 借鉴首批，0.2.0）
 
 - **四编辑模式**（`F1–F4` 或 `Alt+1..4`，顺序即按钮顺序）：**拖曳（Shuffle）/ 滑动（Slip）/ 定点（Spot）/ 网格（Grid）**；`'`（单引号）循环切换，默认「网格」。网格只随「吸附」开关、网格尺寸（10 毫秒 = 480 采样，另有 4800 / 48000）与临时吸附变化，**与模式切换解耦**；`Shift+F4` 按住期间临时吸附、松开恢复。
 - **拖曳模式（v0 仅同轨 ripple）**：抓取拖动时按落点插入、同轨后继片段顺移；删除片段闭合空档（移动/删除各为一步 undo）；`Ctrl+单击`「拖曳」按钮切换锁定（状态栏提示「拖曳模式已锁定/已解锁」），锁定时拖动按自由落点、删除不 ripple；修剪不 ripple，跨轨行为本轮不做。

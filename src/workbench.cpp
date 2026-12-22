@@ -31,7 +31,7 @@ class App final:public juce::JUCEApplication {
 public:
     std::unique_ptr<Session> session;std::unique_ptr<Window> window;
     const juce::String getApplicationName() override{return "StudioWorkbenchValidation";}
-    const juce::String getApplicationVersion() override{return "0.1.9";}
+    const juce::String getApplicationVersion() override{return kAppVersion;}
     void initialise(const juce::String& line) override {
         auto args=juce::StringArray::fromTokens(line,false);int index=args.indexOf("--workspace");
         if(index<0 || index+1>=args.size() || !juce::File::isAbsolutePath(args[index+1])) {setApplicationReturnValue(2);quit();return;}

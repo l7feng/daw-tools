@@ -4,7 +4,8 @@
 
 | 日期 | 提交 | 说明 |
 | --- | --- | --- |
-| 2026-12-22 | 未提交 | T6 收尾（Pro Tools 借鉴首批，0.2.0 待确认）：全量回归三条全绿（离线 215 / 工作区 119 / 交互 22）；同步 CHANGELOG、README、AGENTS.md 与 Vault 105/79 文档；版本仍 0.1.9（D11：确认发版时再升 0.2.0 并统一界面版本标签来源），未 push、未打 tag、未部署 |
+| 2026-12-22 | 未提交 | **0.2.0 发版**（Pro Tools 借鉴首批）：版本单一来源——`CMakeLists.txt` `project(DawTools VERSION 0.2.0)`、`juce_add_gui_app(... VERSION ${PROJECT_VERSION})`、新增编译宏 `DAWTOOLS_VERSION` 与 `src/version.hpp`（`kAppVersion`），`workbench.cpp::getApplicationVersion()`、`session.hpp` `studioVersion`、界面右下角版本标签（原硬编码 v0.1.8）统一读它；默认 `DAW Tools.exe` 与 Verified exe 均为 12,862,464 B / FileVersion·ProductVersion 0.2.0 / SHA-256 `c9de2257…`（默认，`e0b5a181…` 为 Verified）；回归 offline-20261222-223909（215/31/21/3）、workspace-223929（119，快照右下角 `DAW 工作站 \| v0.2.0`）、interaction-223930（22）全 exit 0；旧 0.1.9 备份至 `D:\Ai-Files\Tools\Exe\08-DAW Tools（DAW 工作站）\daw-tools-v0.1.9\`，0.2.0 打包至同目录 `daw-tools-v0.2.0\` 并覆盖 `D:\Apps\dawtools\app\`（重算 `SHA256SUMS.txt`）；桌面快捷方式 `DAW Tools.lnk` 已刷新（目标 `D:\Apps\dawtools\app\DAW Tools.exe --workspace D:\Apps\dawtools\data\workspace`）；标签 `v0.2.0` 推送 `origin` |
+| 2026-12-22 | `6b4a68e` | T6 收尾（Pro Tools 借鉴首批）：全量回归三条全绿（离线 215 / 工作区 119 / 交互 22）；同步 CHANGELOG、README、AGENTS.md 与 Vault 105/79 文档；未 push、未打 tag、未部署 |
 | 2026-12-22 | `570a4e0` | T5 编辑快捷键：`Session::heal` 复原切分（同轨紧邻前段 + 同源 + 源偏移连续才合并，单事务可 undo，离线渲染与两段拼接最大差 <1e-6）、`Session::clipBoundaries`、`Tab`/`Shift+Tab` 片段边界跳转；`Ctrl+E` 切分经注册表与片段菜单（“在光标处切分”显示 Ctrl+E）验证，新增片段菜单“复原切分”（Ctrl+H） |
 | 2026-12-22 | `6b32bd4` | T4 Smart Tool 与工具栏扩展：第 4 个工具按钮「智能」（F6+F7 / F7+F8 / Ctrl+7），片段上/中/下三区命中（上 1/3 选择、中 1/3 抓取、下 1/3 左右 8 px 修整、其余抓取；空白区回退选择），鼠标指针随区域变化；`Esc` 未拖拽时循环工具、`'` 循环编辑模式；`resized()` 按 4 按钮重算 |
 | 2026-12-22 | `4b3a51c` | T3-A3 Spot 定点模式：松手弹「定点模式 · 起点」输入框（预填落点采样），`edit_policy::parseSpotStart` 只接受非负十进制整数，确认才 `session.move`，取消/非法 → 状态栏「未执行：…」且工程不变；`Timeline::commitSpot` 可测入口 |

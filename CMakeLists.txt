@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(DawTools VERSION 0.1.9 LANGUAGES CXX)
+project(DawTools VERSION 0.2.0 LANGUAGES CXX)
 if(MSVC)
   add_compile_options(/utf-8)
 endif()
@@ -31,7 +31,7 @@ if(STUDIO_BUILD_ENGINE)
   target_compile_definitions(StudioTestGain PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
   target_link_libraries(StudioTestGain PRIVATE juce::juce_audio_utils)
   juce_add_binary_data(DawBrandData SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/brand.png")
-  juce_add_gui_app(DawTools PRODUCT_NAME "DAW Tools" VERSION 0.1.9
+  juce_add_gui_app(DawTools PRODUCT_NAME "DAW Tools" VERSION ${PROJECT_VERSION}
     COMPANY_NAME "l7feng"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app.png")
@@ -47,10 +47,11 @@ if(STUDIO_BUILD_ENGINE)
   endif()
   target_sources(DawTools PRIVATE src/workbench.cpp)
   set_property(SOURCE src/workbench.cpp PROPERTY OBJECT_DEPENDS
-    "${CMAKE_SOURCE_DIR}/src/plugin_scan.hpp;${CMAKE_SOURCE_DIR}/src/export_job.hpp;${CMAKE_SOURCE_DIR}/src/session.hpp;${CMAKE_SOURCE_DIR}/src/editor.hpp;${CMAKE_SOURCE_DIR}/src/edit_policy.hpp;${CMAKE_SOURCE_DIR}/tests/offline_cases.hpp;${CMAKE_SOURCE_DIR}/tests/editor_cases.hpp;${CMAKE_SOURCE_DIR}/tests/mixer_cases.hpp;${CMAKE_SOURCE_DIR}/tests/export_cases.hpp;${CMAKE_SOURCE_DIR}/tests/edit_policy_cases.hpp")
+    "${CMAKE_SOURCE_DIR}/src/plugin_scan.hpp;${CMAKE_SOURCE_DIR}/src/export_job.hpp;${CMAKE_SOURCE_DIR}/src/session.hpp;${CMAKE_SOURCE_DIR}/src/editor.hpp;${CMAKE_SOURCE_DIR}/src/edit_policy.hpp;${CMAKE_SOURCE_DIR}/src/version.hpp;${CMAKE_SOURCE_DIR}/tests/offline_cases.hpp;${CMAKE_SOURCE_DIR}/tests/editor_cases.hpp;${CMAKE_SOURCE_DIR}/tests/mixer_cases.hpp;${CMAKE_SOURCE_DIR}/tests/export_cases.hpp;${CMAKE_SOURCE_DIR}/tests/edit_policy_cases.hpp")
   target_compile_features(DawTools PRIVATE cxx_std_20)
   set(STUDIO_DATA_ROOT "D:/Apps/dawtools/data" CACHE PATH "Runtime data directory for DAW Tools")
   target_compile_definitions(DawTools PRIVATE
+    DAWTOOLS_VERSION="${PROJECT_VERSION}"
     STUDIO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
     STUDIO_DATA_ROOT="${STUDIO_DATA_ROOT}"
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
