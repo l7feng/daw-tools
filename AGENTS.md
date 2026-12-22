@@ -83,5 +83,5 @@ Windows 原生 DAW 开发版：C++20 + JUCE（锁定提交）+ Tracktion Engine 
 - 插件 UI 验证：`D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/run-workbench.py --editor --verified --plugin-ui-test`。
 - 隔离插件扫描：`python scripts/scan-plugins.py "<插件.vst3>" --timeout 20`；监督程序自测：`python tests/test_scan_supervisor.py`。
 - 打开开发界面：`D:\Ai-Files\Tools\BuildEnv\py312\python.exe -X utf8 scripts/open-gui.py --verified`（只用于人工目视，不自动执行）。
-- 测试基线（2026-12-22，WORK-I9，`main@v0.2.0`）：`build/editor` 已全量构建；三条回归 exit 0——离线（`--editor --verified`，edit-policy 215 / editor 31 / mixer 21 / export 3）、`--workspace-ui-test` 119、`--interaction-ui-test` 22（300 轮 2400 次编辑、10 次重开、音频误差 0.0）。`--plugin-ui-test` 需先 `scripts/build-backend.cmd` 生成 `build/backend/StudioScanCrash_artefacts` 夹具，本机尚未构建，暂不可用。
+- 测试基线（2026-12-22，WORK-I9 / 7FENG，`main@v0.2.0`）：`build/editor` 已全量构建；四条回归 exit 0——离线（`--editor --verified`，edit-policy 215 / editor 31 / mixer 21 / export 3）、`--workspace-ui-test` 119、`--interaction-ui-test` 22（300 轮 2400 次编辑、10 次重开、音频误差 0.0）、`--plugin-ui-test`（`plugin-ui-20261222-225206`，10 项；`StudioScanCrash_VST3` 夹具已单独构建）。`BackendProbe` 目标在 MSVC 14.44 编译 `tracktion_engine` 时触发 C1001 内部编译器错误，尚未构建，不影响主程序与插件 UI 夹具。0.2.0 已同步部署到 7FENG `D:\Apps\dawtools\app\` 与 `D:\Desktop\DAW Tools.lnk`。
 - 收尾：清掉 `build/native-validation/` 的一次性报告与临时脚本，仓库内不留构建产物。
