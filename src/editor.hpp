@@ -90,7 +90,7 @@ class SyncViewport final:public juce::Viewport {public:std::function<void(juce::
 struct TimeRange{int64_t start=0,end=0;bool valid()const{return end>start;}};
 class Timeline final:public juce::Component,private juce::ChangeListener {
 public:
-  Session& session;int selected=-1,selectedTrack=0;int64_t cursor=0,grid=480;TimeRange editSelection,playRange;double scale=12;int tool=0;bool dragging=false;EditMode mode=EditMode::Grid;bool shuffleLocked=false,tempSnap=false;edit_policy::ToolZone zone=edit_policy::ToolZone::None;
+  Session& session;int selected=-1,selectedTrack=0;int64_t cursor=0,grid=480;TimeRange editSelection,playRange;double scale=12;int tool=0;bool dragging=false;EditMode mode=EditMode::Grid;bool shuffleLocked=false,tempSnap=false;edit_policy::ToolZone zone=edit_policy::ToolZone::None,hoverZone=edit_policy::ToolZone::None;
  std::function<void()> changed;std::function<void(std::function<void()>)> execute;
  juce::AudioFormatManager formats;juce::AudioThumbnailCache cache{24};std::map<juce::String,std::unique_ptr<juce::AudioThumbnail>> thumbnails;
  explicit Timeline(Session& s):session(s){formats.registerBasicFormats();}
@@ -161,9 +161,25 @@ public:
  void setPlayRange(int64_t a,int64_t b){playRange.start=std::max<int64_t>(0,std::min(a,b));playRange.end=std::max<int64_t>(0,std::max(a,b));}
  void clearPlayRange(){playRange={};}
  void resetView(){cancelDrag();selected=-1;selectedTrack=te::getAudioTracks(*session.edit).isEmpty()?-1:0;cursor=0;editSelection={};playRange={};for(auto& entry:thumbnails)entry.second->removeChangeListener(this);thumbnails.clear();}
- void mouseDown(const juce::MouseEvent& e)override{dragging=true;auto tracks=te::getAudioTracks(*session.edit);int row=e.y/EditStyle::rowHeight;selectedTrack=row<tracks.size()?row:-1;cursor=at(e.position.x);editSelection={cursor,cursor};selected=-1;auto clips=session.clips();if(selectedTrack>=0)for(int i=clips.size();--i>=0;)if(clips[i]->getTrack()==tracks[selectedTrack]&&bounds(*clips[i],selectedTrack).contains(e.getPosition())){selected=i;break;}dragX=e.x;if(auto* c=selection()){dragStart=Session::samples(c->getPosition().getStart());dragEnd=Session::samples(c->getPosition().getEnd());trimLeft=e.x<bounds(*c,selectedTrack).getCentreX();}repaint();if(changed)changed();}
+ void mouseDown(const juce::MouseEvent& e)override{
+  dragging=true;zone=edit_policy::ToolZone::None;auto tracks=te::getAudioTracks(*session.edit);int row=e.y/EditStyle::rowHeight;selectedTrack=row<tracks.size()?row:-1;cursor=at(e.position.x);editSelection={cursor,cursor};selected=-1;auto clips=session.clips();if(selectedTrack>=0)for(int i=clips.size();--i>=0;)if(clips[i]->getTrack()==tracks[selectedTrack]&&bounds(*clips[i],selectedTrack).contains(e.getPosition())){selected=i;break;}
+  dragX=e.x;if(auto* c=selection()){const auto box=bounds(*c,selectedTrack);dragStart=Session::samples(c->getPosition().getStart());dragEnd=Session::samples(c->getPosition().getEnd());trimLeft=e.x<box.getCentreX();if(tool==3){zone=edit_policy::zoneFor(box.getX(),box.getY(),box.getWidth(),box.getHeight(),e.x,e.y);trimLeft=zone==edit_policy::ToolZone::TrimmerLeft;}}
+  repaint();if(changed)changed();
+ }
  void mouseDoubleClick(const juce::MouseEvent& e)override{dragging=false;const int row=e.y/EditStyle::rowHeight;if(row<int(te::getAudioTracks(*session.edit).size()))return;if(execute)execute([this]{session.begin("Add track");session.addTrack();});}
- void mouseDrag(const juce::MouseEvent& e)override{if(dragging&&tool==0){setTimeSelection(at(float(dragX)),at(e.position.x));repaint();if(changed)changed();}}
+ void mouseDrag(const juce::MouseEvent& e)override{
+  const bool selecting=tool==0||(tool==3&&(zone==edit_policy::ToolZone::None||zone==edit_policy::ToolZone::Selector));
+  if(dragging&&selecting){setTimeSelection(at(float(dragX)),at(e.position.x));repaint();if(changed)changed();}
+ }
+ edit_policy::ToolZone zoneAt(int px,int py)const{
+  auto tracks=te::getAudioTracks(*session.edit);const int row=py/EditStyle::rowHeight;if(row<0||row>=tracks.size())return edit_policy::ToolZone::None;
+  auto clips=session.clips();for(int i=clips.size();--i>=0;)if(clips[i]->getTrack()==tracks[row]){const auto box=bounds(*clips[i],row);if(box.contains(px,py))return edit_policy::zoneFor(box.getX(),box.getY(),box.getWidth(),box.getHeight(),px,py);}
+  return edit_policy::ToolZone::None;
+ }
+ void mouseMove(const juce::MouseEvent& e)override{
+  if(tool!=3)return;hoverZone=zoneAt(e.x,e.y);
+  setMouseCursor(hoverZone==edit_policy::ToolZone::Grabber?juce::MouseCursor::DraggingHandCursor:(hoverZone==edit_policy::ToolZone::TrimmerLeft||hoverZone==edit_policy::ToolZone::TrimmerRight)?juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::IBeamCursor);
+ }
  void mouseUp(const juce::MouseEvent& e)override{
   if(!dragging)return;dragging=false;
   auto* c=selection();if(!c||std::abs(e.x-dragX)<=3)return;
@@ -319,7 +335,7 @@ public:
  EditTextEditor start,end,cursor,gain,fadeIn,fadeOut,trackDb,trackPan,masterDb,sendDb;juce::ToggleButton mute{zh("静音")},solo{zh("独奏")},preSend{zh("推子前")};juce::ComboBox outputTrack;juce::Label mixHelp;
  juce::TextButton applyMix{zh("应用混音")},busButton{zh("添加总线")},routeButton{zh("设置输出")},sendButton{zh("添加发送")};juce::Slider zoom;juce::ToggleButton snap{zh("吸附")};
  std::vector<std::unique_ptr<juce::TextButton>> buttons;std::unique_ptr<juce::FileChooser> chooser;std::unique_ptr<PluginsWindow> pluginWindow;std::unique_ptr<HostedPluginWindow> inlineEditor;
- std::array<juce::TextButton,4> modes;std::array<juce::TextButton,3> tools;std::array<juce::TextButton,5> transport;std::vector<int> groupDividers;juce::TextButton rowMinus{zh("−")},rowPlus{zh("+")};juce::TextButton properties{zh("片段属性")},tasks{zh("任务")},routing{zh("路由属性")};juce::ComboBox gridSize;
+ std::array<juce::TextButton,4> modes;std::array<juce::TextButton,4> tools;std::array<juce::TextButton,5> transport;std::vector<int> groupDividers;juce::TextButton rowMinus{zh("−")},rowPlus{zh("+")};juce::TextButton properties{zh("片段属性")},tasks{zh("任务")},routing{zh("路由属性")};juce::ComboBox gridSize;
  std::vector<std::unique_ptr<TrackStrip>> rows;bool syncingScroll=false,showLeft=true,showRight=true,persist=false,zoomGesture=false;double zoomAnchorSample=0;int zoomAnchorPixel=0;int leftWidth=165,rightWidth=190,controlWidth=480,bottomMode=0;int dragDivider=0;te::Edit* rowEdit=nullptr;int rowCount=-1;int64_t lastSnapshot=0;int snapshotTicks=0;
  explicit MainPanel(Session& s,bool keepLayout=false):session(s),timeline(s),ruler(timeline),nav(s,false),clipList(s,true),persist(keepLayout){
   setComponentID("edit-workspace");setTitle(zh("编辑工作区"));timeline.setComponentID("timeline");nav.setComponentID("track-navigation");clipList.setComponentID("clip-list");setLookAndFeel(&look);setWantsKeyboardFocus(true);viewport.setViewedComponent(&timeline,false);trackViewport.setViewedComponent(&strips,false);trackViewport.setScrollBarsShown(false,false);navViewport.setViewedComponent(&nav,false);clipViewport.setViewedComponent(&clipList,false);navViewport.setScrollBarsShown(true,false);clipViewport.setScrollBarsShown(true,false);
@@ -328,7 +344,7 @@ public:
   nav.chosen=[this](int i){selectTrack(i<te::getAudioTracks(*session.edit).size()?i:-1,true);};clipList.chosen=[this](int i){timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=i;auto* c=session.clips()[i];timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(c->getTrack()));timeline.cursor=Session::samples(c->getPosition().getStart());viewport.setViewPosition(std::max(0,timeline.x(timeline.cursor)-40),timeline.selectedTrack*EditStyle::rowHeight);syncInspector();};
   for(auto& spec:commandSpecs()){auto b=std::make_unique<juce::TextButton>(zh(spec.name));b->setWantsKeyboardFocus(false);b->onClick=[this,cmd=spec.cmd]{perform(cmd);};addChildComponent(*b);buttons.push_back(std::move(b));}
   const char* modesText[]={"拖曳","滑动","定点","网格"};const char* modeTips[]={"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档；Ctrl+单击切换锁定","滑动模式（Slip）：拖动片段不吸附网格","定点模式（Spot）：松开后输入起点采样，确认才移动","网格模式（Grid）：拖动按网格吸附"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setTooltip(zh(modeTips[i]));b.onClick=[this,i]{if(i==0&&juce::ModifierKeys::getCurrentModifiersRealtime().isCtrlDown()){toggleShuffleLock();return;}setEditMode(EditMode(i));};}setEditMode(EditMode::Grid);
-  const char* toolText[]={"选择","裁剪","抓取"};for(int i=0;i<3;++i){auto& b=tools[size_t(i)];b.setButtonText(zh(toolText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.onClick=[this,i]{setTool(i);};}setTool(0);rowMinus.setWantsKeyboardFocus(false);rowPlus.setWantsKeyboardFocus(false);rowMinus.setTooltip(zh("行高：变窄"));rowPlus.setTooltip(zh("行高：变宽"));rowMinus.onClick=[this]{setRowHeight(EditStyle::rowHeight-EditStyle::rowHeightStep);};rowPlus.onClick=[this]{setRowHeight(EditStyle::rowHeight+EditStyle::rowHeightStep);};
+  const char* toolText[]={"选择","裁剪","抓取","智能"};const char* toolTips[]={"选择工具（F7）：框选时间选区","裁剪工具（F6）：拖片段左/右边缘修整","抓取工具（F8）：拖动片段整体移动","智能工具（Ctrl+7）：上 1/3 选择 · 中 1/3 抓取 · 下 1/3 靠边修整"};for(int i=0;i<4;++i){auto& b=tools[size_t(i)];b.setButtonText(zh(toolText[i]));b.setWantsKeyboardFocus(false);b.setTooltip(zh(toolTips[i]));addAndMakeVisible(b);b.onClick=[this,i]{setTool(i);};}setTool(0);rowMinus.setWantsKeyboardFocus(false);rowPlus.setWantsKeyboardFocus(false);rowMinus.setTooltip(zh("行高：变窄"));rowPlus.setTooltip(zh("行高：变宽"));rowMinus.onClick=[this]{setRowHeight(EditStyle::rowHeight-EditStyle::rowHeightStep);};rowPlus.onClick=[this]{setRowHeight(EditStyle::rowHeight+EditStyle::rowHeightStep);};
   const char* transportText[]={"|<","<<",">", "■", "录音"};for(int i=0;i<5;++i){auto& b=transport[size_t(i)];b.setButtonText(i==4?zh(transportText[i]):juce::String(transportText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i==0);b.setTooltip(i==0?zh("定位到工程开头"):i==4?zh("录音工作流暂缓"):zh("设备播放尚未接入此编辑窗口"));}transport[0].onClick=[this]{timeline.cursor=0;viewport.setViewPosition(0,viewport.getViewPositionY());cursor.setText("0",false);updateCounter();timeline.repaint();ruler.repaint();};
 
   for(auto* field:{&start,&end,&cursor,&gain,&fadeIn,&fadeOut,&trackDb,&trackPan,&masterDb,&sendDb}){field->setInputRestrictions(18,"0123456789.-");field->setText("0");field->setColour(juce::TextEditor::backgroundColourId,EditStyle::lcd);field->setColour(juce::TextEditor::outlineColourId,EditStyle::edge);field->setColour(juce::TextEditor::textColourId,EditStyle::green);field->setColour(juce::TextEditor::focusedOutlineColourId,EditStyle::accent);addChildComponent(field);}end.setText("48000");cursor.onReturnKey=[this]{action([this]{timeline.cursor=editSampleValue(cursor);updateCounter();timeline.repaint();ruler.repaint();});};
@@ -348,7 +364,7 @@ public:
  ~MainPanel()override{stopTimer();viewport.moved=nullptr;trackViewport.moved=nullptr;if(persist){juce::XmlElement xml("LAYOUT");xml.setAttribute("left",leftWidth);xml.setAttribute("right",rightWidth);xml.setAttribute("showLeft",showLeft);xml.setAttribute("showRight",showRight);xml.setAttribute("zoom",timeline.scale);xml.setAttribute("rowHeight",EditStyle::rowHeight);xml.writeTo(layoutFile());}inlineEditor.reset();pluginWindow.reset();setLookAndFeel(nullptr);}
  juce::File layoutFile()const{return juce::File(STUDIO_DATA_ROOT).getChildFile("user-gui-layout.xml");}
  void setRowHeight(int value){EditStyle::rowHeight=std::clamp(value,EditStyle::rowHeightMin,EditStyle::rowHeightMax);resized();timeline.refresh();repaint();}
- void setTool(int i){timeline.cancelDrag();timeline.tool=i;for(int j=0;j<3;++j)tools[size_t(j)].setToggleState(i==j,juce::dontSendNotification);timeline.setMouseCursor(i==2?juce::MouseCursor::DraggingHandCursor:i==1?juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::IBeamCursor);}
+ void setTool(int i){i=std::clamp(i,0,3);timeline.cancelDrag();timeline.tool=i;timeline.hoverZone=edit_policy::ToolZone::None;for(int j=0;j<4;++j)tools[size_t(j)].setToggleState(i==j,juce::dontSendNotification);timeline.setMouseCursor(i==2?juce::MouseCursor::DraggingHandCursor:i==1?juce::MouseCursor::LeftRightResizeCursor:i==3?juce::MouseCursor::NormalCursor:juce::MouseCursor::IBeamCursor);}
  void setEditMode(EditMode m){timeline.cancelDrag();timeline.mode=m;for(int i=0;i<4;++i)modes[size_t(i)].setToggleState(i==int(m),juce::dontSendNotification);}
  void toggleShuffleLock(){timeline.shuffleLocked=!timeline.shuffleLocked;modes[0].setTooltip(zh(timeline.shuffleLocked?"拖曳模式（Shuffle）：已锁定，移动/删除不自动闭合空档；Ctrl+单击解锁":"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档；Ctrl+单击切换锁定"));status.setText(zh(timeline.shuffleLocked?"拖曳模式已锁定":"拖曳模式已解锁"),juce::dontSendNotification);}
  void setGrid(){timeline.grid=edit_policy::effectiveGrid(snap.getToggleState(),gridSize.getSelectedId(),timeline.tempSnap);}
@@ -384,6 +400,8 @@ public:
     void perform(Command command){
         timeline.cancelDrag();
         if(command==modeShuffle||command==modeSlip||command==modeSpot||command==modeGrid){setEditMode(command==modeShuffle?EditMode::Shuffle:command==modeSlip?EditMode::Slip:command==modeSpot?EditMode::Spot:EditMode::Grid);return;}
+        if(command==toolSelector||command==toolTrimmer||command==toolGrabber||command==toolSmart){setTool(command==toolSelector?0:command==toolTrimmer?1:command==toolGrabber?2:3);return;}
+        if(command==cycleEditMode){setEditMode(EditMode((int(timeline.mode)+1)%4));return;}
         if(command==plugins){action([this]{showPlugins(timeline.selectedTrack);});return;}
         if(command==importFile||command==openProject||command==saveCopy||command==exportWave||command==saveUserTemplate||command==openUserTemplate||command==relinkMedia){choose(command);return;}
         action([this,command]{
@@ -431,9 +449,11 @@ public:
   // Ctrl+S 保持在焦点守卫之前：文本框内也能保存（与旧行为一致）。
   if(auto* spec=findCommandForKey(key);spec&&spec->cmd==saveProject){perform(saveProject);return true;}
   auto* focus=juce::Component::getCurrentlyFocusedComponent();for(auto* c=focus;c&&c!=this;c=c->getParentComponent())if(dynamic_cast<juce::TextEditor*>(c)||dynamic_cast<juce::ComboBox*>(c))return false;
-  if(key.isKeyCode(juce::KeyPress::escapeKey)){timeline.cancelDrag();return true;}
+  if(key.isKeyCode(juce::KeyPress::escapeKey)){if(timeline.dragging)timeline.cancelDrag();else setTool((timeline.tool+1)%4);return true;}
   // Shift+F4：按住期间临时吸附（松开在 keyStateChanged 里恢复）。
   if(key.getKeyCode()==juce::KeyPress::F4Key&&key.getModifiers().isShiftDown()){timeline.tempSnap=true;setGrid();return true;}
+  // Smart Tool 组合键：F6+F7 / F7+F8（按住其一再按另一个）。
+  {const int code=key.getKeyCode();if(!key.getModifiers().isAnyModifierKeyDown()&&(code==juce::KeyPress::F6Key||code==juce::KeyPress::F7Key||code==juce::KeyPress::F8Key)){const bool combo=(code==juce::KeyPress::F6Key&&juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F7Key))||(code==juce::KeyPress::F7Key&&(juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F6Key)||juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F8Key)));if(combo){setTool(3);return true;}}}
   if(auto* spec=findCommandForKey(key)){perform(spec->cmd);return true;}
   return false;
  }
@@ -456,12 +476,12 @@ public:
   x+=5*36+2;groupDividers.push_back(x-2);x+=4;
   counter.setBounds(x,r1-2,176,32);x+=178;groupDividers.push_back(x-2);x+=2;
   gridSize.setBounds(x,r1,86,rh);snap.setBounds(x+90,r1,62,rh);x+=156;groupDividers.push_back(x-2);x+=2;
-  const int zoomW=std::clamp(w-8-966,60,132);
+  const int zoomW=std::clamp(w-8-1016,52,132);
   zoom.setBounds(x,r1+2,zoomW,rh-4);x+=zoomW+6;groupDividers.push_back(x-2);x+=2;
   for(int i=0;i<4;++i)modes[size_t(i)].setBounds(x+i*56,r1,54,rh);
   x+=4*56+2;groupDividers.push_back(x-2);x+=4;
-  for(int i=0;i<3;++i)tools[size_t(i)].setBounds(x+i*50,r1,48,rh);
-  x+=3*50+2;groupDividers.push_back(x-2);x+=4;
+  for(int i=0;i<4;++i)tools[size_t(i)].setBounds(x+i*50,r1,48,rh);
+  x+=4*50+2;groupDividers.push_back(x-2);x+=4;
   rowMinus.setBounds(x,r1,24,rh);rowPlus.setBounds(x+26,r1,24,rh);
   // 第二行：编辑命令 | 采样字段
   const int r2=EditStyle::row2Y,rh2=EditStyle::row2H;const bool narrow=w<1180;

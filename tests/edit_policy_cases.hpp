@@ -60,6 +60,19 @@ static void editPolicyTest(Session& original){
     check(!edit_policy::parseSpotStart("").has_value()&&!edit_policy::parseSpotStart(" ").has_value()&&!edit_policy::parseSpotStart(" 12").has_value()&&!edit_policy::parseSpotStart("12 ").has_value()&&!edit_policy::parseSpotStart("1 2").has_value(),"parseSpotStart must reject empty/whitespace");
     check(!edit_policy::parseSpotStart("-1").has_value()&&!edit_policy::parseSpotStart("+5").has_value()&&!edit_policy::parseSpotStart("1.5").has_value()&&!edit_policy::parseSpotStart("abc").has_value()&&!edit_policy::parseSpotStart("12a").has_value()&&!edit_policy::parseSpotStart("9223372036854775808").has_value(),"parseSpotStart must reject signs/decimals/letters/overflow");
 
+    // T4 · Smart Tool 区域命中（box x=100..179, y=10..87, h=78 ⇒ 每段 26px，左右边 ≤8px）
+    {
+        using Z=edit_policy::ToolZone;
+        check(edit_policy::zoneFor(100,10,80,78,120,10)==Z::Selector&&edit_policy::zoneFor(100,10,80,78,120,35)==Z::Selector,"zoneFor top third must be Selector");
+        check(edit_policy::zoneFor(100,10,80,78,120,36)==Z::Grabber&&edit_policy::zoneFor(100,10,80,78,120,61)==Z::Grabber,"zoneFor middle third must be Grabber");
+        check(edit_policy::zoneFor(100,10,80,78,120,62)==Z::Grabber&&edit_policy::zoneFor(100,10,80,78,120,87)==Z::Grabber,"zoneFor bottom third centre must be Grabber");
+        check(edit_policy::zoneFor(100,10,80,78,100,62)==Z::TrimmerLeft&&edit_policy::zoneFor(100,10,80,78,108,87)==Z::TrimmerLeft,"zoneFor bottom-left ≤8px must be TrimmerLeft");
+        check(edit_policy::zoneFor(100,10,80,78,179,62)==Z::TrimmerRight&&edit_policy::zoneFor(100,10,80,78,171,87)==Z::TrimmerRight,"zoneFor bottom-right ≤8px must be TrimmerRight");
+        check(edit_policy::zoneFor(100,10,80,78,109,62)==Z::Grabber&&edit_policy::zoneFor(100,10,80,78,170,62)==Z::Grabber,"zoneFor bottom third outside edge must be Grabber");
+        check(edit_policy::zoneFor(100,10,80,78,99,40)==Z::None&&edit_policy::zoneFor(100,10,80,78,180,40)==Z::None&&edit_policy::zoneFor(100,10,80,78,120,9)==Z::None&&edit_policy::zoneFor(100,10,80,78,120,88)==Z::None,"zoneFor outside box must be None");
+        check(edit_policy::zoneTool(Z::Selector)==0&&edit_policy::zoneTool(Z::TrimmerLeft)==1&&edit_policy::zoneTool(Z::TrimmerRight)==1&&edit_policy::zoneTool(Z::Grabber)==2&&edit_policy::zoneTool(Z::None)==0,"zoneTool mapping");
+    }
+
     // T3-A2 · Shuffle 接入 Session：一次性落位 / 删除 ripple 都只占一步 undo
     {
         auto dir=original.root.getChildFile("edit-policy");require(dir.createDirectory().wasOk(),"edit-policy directory failed");Session s(dir);
