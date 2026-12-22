@@ -2,6 +2,8 @@
 #include <JuceHeader.h>
 #include <stdexcept>
 #include <filesystem>
+#include <vector>
+#include <utility>
 namespace te = tracktion::engine;
 
 class LocalStorage final : public te::PropertyStorage {
@@ -233,6 +235,21 @@ public:
         require(next!=nullptr && next->itemID!=clip.itemID,"Copy identity failure");return next;
     }
     void erase(te::Clip& clip) {require(contains(clip),"Invalid clip");begin("Remove clip");clip.removeFromParent();}
+    // 拖曳模式（Shuffle）一次性落位：同一事务内把多个片段挪到规划好的起点，undo 一步回退。
+    void applyShuffle(const std::vector<std::pair<te::Clip*,int64_t>>& starts) {
+        if(starts.empty())return;
+        for(auto& item:starts)require(contains(*item.first) && item.second>=0,"Invalid shuffle target");
+        begin("Shuffle");
+        for(auto& item:starts)item.first->setStart(time(item.second),false,true);
+    }
+    // 拖曳模式下删除并闭合空档：删除与后续片段前移在同一个事务里。
+    void removeWithRipple(te::Clip& clip,const std::vector<std::pair<te::Clip*,int64_t>>& starts) {
+        require(contains(clip),"Invalid clip");
+        for(auto& item:starts)require(contains(*item.first) && item.second>=0,"Invalid shuffle target");
+        begin("Shuffle remove");
+        clip.removeFromParent();
+        for(auto& item:starts)item.first->setStart(time(item.second),false,true);
+    }
     void setEnvelope(te::WaveAudioClip& clip,float db,int64_t fadeIn,int64_t fadeOut) {
         const auto length=samples(clip.getPosition().getEnd())-samples(clip.getPosition().getStart());
         require(contains(clip) && std::isfinite(db) && db>=-120 && db<=24 && fadeIn>=0 && fadeOut>=0 && fadeIn+fadeOut<=length,"Invalid gain/fades");

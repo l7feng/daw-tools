@@ -39,6 +39,41 @@ static void editPolicyTest(Session& original){
     check(edit_policy::rawSampleAt(12.0,12.0)==48000&&edit_policy::rawSampleAt(-5.0,12.0)==0&&edit_policy::rawSampleAt(0.5,1.0)==24000,"rawSampleAt scale/clamp");
     check(edit_policy::dragTarget(240,200,480,true)==480&&edit_policy::dragTarget(240,200,480,false)==440&&edit_policy::dragTarget(100,-500,480,false)==0,"dragTarget grid vs slip");
 
+    // T3-A2 · Shuffle（同轨 ripple）规划
+    {
+        const std::vector<edit_policy::ClipSpan> three={{0,48000,0},{48000,96000,1},{96000,144000,2}};
+        auto front=edit_policy::planShuffleMove(three,2,0,false);check(front&&(*front)[0]==48000&&(*front)[1]==96000&&(*front)[2]==0,"Shuffle move clip to front");
+        auto middle=edit_policy::planShuffleMove(three,2,48000,false);check(middle&&(*middle)[0]==0&&(*middle)[1]==96000&&(*middle)[2]==48000,"Shuffle move clip to middle");
+        auto tail=edit_policy::planShuffleMove(three,0,200000,false);check(tail&&(*tail)[0]==96000&&(*tail)[1]==0&&(*tail)[2]==48000,"Shuffle move clip to tail");
+        auto back=edit_policy::planShuffleMove(three,2,72001,false);check(back&&(*back)[0]==0&&(*back)[1]==48000&&(*back)[2]==96000,"Shuffle move clip back to tail slot");
+        check(!edit_policy::planShuffleMove(three,2,0,true),"Shuffle locked must not plan moves");
+        const std::vector<edit_policy::ClipSpan> shuffled={{96000,144000,0},{0,48000,1},{48000,96000,2}};
+        auto unsorted=edit_policy::planShuffleMove(shuffled,0,0,false);check(unsorted&&(*unsorted)[0]==0&&(*unsorted)[1]==48000&&(*unsorted)[2]==96000,"Shuffle unsorted input");
+        auto removeFirst=edit_policy::planShuffleRemove(three,0,false);check(removeFirst&&(*removeFirst)[1]==0&&(*removeFirst)[2]==48000,"Shuffle remove first");
+        auto removeMiddle=edit_policy::planShuffleRemove(three,1,false);check(removeMiddle&&(*removeMiddle)[0]==0&&(*removeMiddle)[2]==48000,"Shuffle remove middle");
+        auto removeLast=edit_policy::planShuffleRemove(three,2,false);check(removeLast&&(*removeLast)[0]==0&&(*removeLast)[1]==48000,"Shuffle remove last");
+        check(!edit_policy::planShuffleRemove(three,1,true),"Shuffle locked must not plan removal");
+    }
+
+    // T3-A2 · Shuffle 接入 Session：一次性落位 / 删除 ripple 都只占一步 undo
+    {
+        auto dir=original.root.getChildFile("edit-policy");require(dir.createDirectory().wasOk(),"edit-policy directory failed");Session s(dir);
+        auto file=dir.getChildFile("ripple.wav");juce::AudioBuffer<float> tone(1,96000);for(int i=0;i<96000;++i)tone.setSample(0,i,0.25f*float(std::sin(i*0.05)));
+        juce::WavAudioFormat wav;juce::AudioFormatWriter* raw=wav.createWriterFor(file.createOutputStream().release(),48000,1,24,{},0);require(raw!=nullptr,"ripple fixture writer failed");std::unique_ptr<juce::AudioFormatWriter> writer(raw);require(writer->writeFromAudioSampleBuffer(tone,0,96000),"ripple fixture write failed");writer.reset();
+        s.addTrack();s.addTrack();s.importAudio(file,0,0);s.importAudio(file,0,96000);s.importAudio(file,0,192000);s.importAudio(file,1,0);
+        auto ordered=[&](int trackIndex){std::vector<int64_t> v;for(auto* clip:te::getAudioTracks(*s.edit)[trackIndex]->getClips())v.push_back(Session::samples(clip->getPosition().getStart()));return v;};
+        using V=std::vector<int64_t>;
+        check(ordered(0)==V{0,96000,192000}&&ordered(1)==V{0},"Shuffle session fixture layout");
+        auto clipsOf0=te::getAudioTracks(*s.edit)[0]->getClips();
+        s.applyShuffle({{clipsOf0[2],0},{clipsOf0[0],96000},{clipsOf0[1],192000}});
+        check(ordered(0)==V{96000,192000,0}&&ordered(1)==V{0},"applyShuffle did not reorder clips on its own track");
+        s.undo();check(ordered(0)==V{0,96000,192000},"Shuffle move was not a single undo step");
+        auto live=te::getAudioTracks(*s.edit)[0]->getClips();
+        s.removeWithRipple(*live[1],{{live[2],96000}});
+        check(s.clips().size()==3&&ordered(0)==V{0,96000}&&ordered(1)==V{0},"removeWithRipple did not close the gap");
+        s.undo();check(s.clips().size()==4&&ordered(0)==V{0,96000,192000},"Shuffle remove was not a single undo step");
+    }
+
     auto* result=new juce::DynamicObject;result->setProperty("checks",checks);result->setProperty("scope","command registry and pure edit policy helpers");
     original.root.getChildFile("edit-policy-result.json").replaceWithText(juce::JSON::toString(juce::var(result)));
 }

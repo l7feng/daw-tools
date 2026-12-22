@@ -99,6 +99,10 @@ public:
  int64_t atRaw(float px)const{return edit_policy::rawSampleAt(px,scale);}
  int64_t at(float px)const{auto n=atRaw(px);return grid>1?edit_policy::snapToGrid(n,grid):n;}
  te::Clip* selection()const{auto clips=session.clips();return selected>=0&&selected<clips.size()?clips[selected]:nullptr;}
+ struct TrackLayout{std::vector<te::Clip*> clips;std::vector<edit_policy::ClipSpan> spans;};
+ TrackLayout layoutOf(te::Clip& target)const{TrackLayout out;auto* track=target.getClipTrack();if(track==nullptr)return out;for(auto* clip:track->getClips()){out.spans.push_back({Session::samples(clip->getPosition().getStart()),Session::samples(clip->getPosition().getEnd()),int(out.clips.size())});out.clips.push_back(clip);}return out;}
+ std::vector<std::pair<te::Clip*,int64_t>> shuffleRemovePlan(te::Clip& target)const{auto layout=layoutOf(target);int removeIndex=-1;for(size_t i=0;i<layout.clips.size();++i)if(layout.clips[i]==&target)removeIndex=int(i);auto plan=edit_policy::planShuffleRemove(layout.spans,removeIndex,shuffleLocked);std::vector<std::pair<te::Clip*,int64_t>> moves;if(!plan)return moves;for(size_t i=0;i<layout.clips.size();++i)if(int(i)!=removeIndex&&(*plan)[i]!=layout.spans[i].start)moves.push_back({layout.clips[i],(*plan)[i]});return moves;}
+ std::vector<std::pair<te::Clip*,int64_t>> shuffleMovePlan(te::Clip& target,int64_t dropSample)const{auto layout=layoutOf(target);int moving=-1;for(size_t i=0;i<layout.clips.size();++i)if(layout.clips[i]==&target)moving=int(i);auto plan=edit_policy::planShuffleMove(layout.spans,moving,dropSample,shuffleLocked);std::vector<std::pair<te::Clip*,int64_t>> moves;if(!plan)return moves;for(size_t i=0;i<layout.clips.size();++i)if((*plan)[i]!=layout.spans[i].start)moves.push_back({layout.clips[i],(*plan)[i]});return moves;}
  int minHeight=500;
  void setMinHeight(int h){h=std::max(240,h);if(h==minHeight)return;minHeight=h;refresh();}
  void refresh(){setSize(std::max(1200,x(std::max<int64_t>(2880000,Session::samples(tracktion::TimePosition::fromSeconds(session.edit->getLength().inSeconds()))+480000))),std::max(minHeight,(te::getAudioTracks(*session.edit).size()+1)*EditStyle::rowHeight));repaint();}
@@ -147,6 +151,11 @@ public:
   if(active==0)return;
   const int64_t delta=std::llround((e.x-dragX)*48000.0/scale);
   if(active==2){
+   if(mode==EditMode::Shuffle&&!shuffleLocked){
+    auto moves=shuffleMovePlan(*c,atRaw(e.position.x));
+    if(!moves.empty())execute([this,moves]{session.applyShuffle(moves);});
+    return;
+   }
    const int64_t target=edit_policy::dragTarget(dragStart,delta,grid,mode==EditMode::Grid);
    execute([this,c,target]{session.move(*c,target);});
    return;
@@ -297,7 +306,7 @@ public:
   viewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;trackViewport.setViewPosition(0,a.getY());syncingScroll=false;}ruler.scrollX=a.getX();ruler.repaint();};trackViewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;viewport.setViewPosition(viewport.getViewPositionX(),a.getY());syncingScroll=false;}};
   nav.chosen=[this](int i){selectTrack(i<te::getAudioTracks(*session.edit).size()?i:-1,true);};clipList.chosen=[this](int i){timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=i;auto* c=session.clips()[i];timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(c->getTrack()));timeline.cursor=Session::samples(c->getPosition().getStart());viewport.setViewPosition(std::max(0,timeline.x(timeline.cursor)-40),timeline.selectedTrack*EditStyle::rowHeight);syncInspector();};
   for(auto& spec:commandSpecs()){auto b=std::make_unique<juce::TextButton>(zh(spec.name));b->setWantsKeyboardFocus(false);b->onClick=[this,cmd=spec.cmd]{perform(cmd);};addChildComponent(*b);buttons.push_back(std::move(b));}
-  const char* modesText[]={"拖曳","滑动","定点","网格"};const char* modeTips[]={"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档","滑动模式（Slip）：拖动片段不吸附网格","定点模式（Spot）：松开后输入起点采样，确认才移动","网格模式（Grid）：拖动按网格吸附"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setTooltip(zh(modeTips[i]));b.onClick=[this,i]{setEditMode(EditMode(i));};}setEditMode(EditMode::Grid);
+  const char* modesText[]={"拖曳","滑动","定点","网格"};const char* modeTips[]={"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档；Ctrl+单击切换锁定","滑动模式（Slip）：拖动片段不吸附网格","定点模式（Spot）：松开后输入起点采样，确认才移动","网格模式（Grid）：拖动按网格吸附"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setTooltip(zh(modeTips[i]));b.onClick=[this,i]{if(i==0&&juce::ModifierKeys::getCurrentModifiersRealtime().isCtrlDown()){toggleShuffleLock();return;}setEditMode(EditMode(i));};}setEditMode(EditMode::Grid);
   const char* toolText[]={"选择","裁剪","抓取"};for(int i=0;i<3;++i){auto& b=tools[size_t(i)];b.setButtonText(zh(toolText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.onClick=[this,i]{setTool(i);};}setTool(0);rowMinus.setWantsKeyboardFocus(false);rowPlus.setWantsKeyboardFocus(false);rowMinus.setTooltip(zh("行高：变窄"));rowPlus.setTooltip(zh("行高：变宽"));rowMinus.onClick=[this]{setRowHeight(EditStyle::rowHeight-EditStyle::rowHeightStep);};rowPlus.onClick=[this]{setRowHeight(EditStyle::rowHeight+EditStyle::rowHeightStep);};
   const char* transportText[]={"|<","<<",">", "■", "录音"};for(int i=0;i<5;++i){auto& b=transport[size_t(i)];b.setButtonText(i==4?zh(transportText[i]):juce::String(transportText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i==0);b.setTooltip(i==0?zh("定位到工程开头"):i==4?zh("录音工作流暂缓"):zh("设备播放尚未接入此编辑窗口"));}transport[0].onClick=[this]{timeline.cursor=0;viewport.setViewPosition(0,viewport.getViewPositionY());cursor.setText("0",false);updateCounter();timeline.repaint();ruler.repaint();};
 
@@ -320,6 +329,7 @@ public:
  void setRowHeight(int value){EditStyle::rowHeight=std::clamp(value,EditStyle::rowHeightMin,EditStyle::rowHeightMax);resized();timeline.refresh();repaint();}
  void setTool(int i){timeline.cancelDrag();timeline.tool=i;for(int j=0;j<3;++j)tools[size_t(j)].setToggleState(i==j,juce::dontSendNotification);timeline.setMouseCursor(i==2?juce::MouseCursor::DraggingHandCursor:i==1?juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::IBeamCursor);}
  void setEditMode(EditMode m){timeline.cancelDrag();timeline.mode=m;for(int i=0;i<4;++i)modes[size_t(i)].setToggleState(i==int(m),juce::dontSendNotification);}
+ void toggleShuffleLock(){timeline.shuffleLocked=!timeline.shuffleLocked;modes[0].setTooltip(zh(timeline.shuffleLocked?"拖曳模式（Shuffle）：已锁定，移动/删除不自动闭合空档；Ctrl+单击解锁":"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档；Ctrl+单击切换锁定"));status.setText(zh(timeline.shuffleLocked?"拖曳模式已锁定":"拖曳模式已解锁"),juce::dontSendNotification);}
  void setGrid(){timeline.grid=edit_policy::effectiveGrid(snap.getToggleState(),gridSize.getSelectedId(),timeline.tempSnap);}
  void updateCounter(){counter.setText(EditStyle::timecode(timeline.cursor)+"\n"+EditStyle::clock(timeline.cursor),juce::dontSendNotification);ruler.repaint();}
  void selectTrack(int index,bool reveal){timeline.cancelDrag();timeline.selectedTrack=index;timeline.selected=-1;if(reveal)viewport.setViewPosition(viewport.getViewPositionX(),(index<0?te::getAudioTracks(*session.edit).size():index)*EditStyle::rowHeight);syncInspector();grabKeyboardFocus();}
@@ -364,7 +374,7 @@ public:
             auto pos=editSampleValue(cursor);
             if(command==splitClip)session.split(*c,pos);
             if(command==copyClip)session.duplicate(*c,pos);
-            if(command==removeClip){session.erase(*c);timeline.selected=-1;}
+            if(command==removeClip){if(timeline.mode==EditMode::Shuffle){auto moves=timeline.shuffleRemovePlan(*c);if(!moves.empty())session.removeWithRipple(*c,moves);else session.erase(*c);}else session.erase(*c);timeline.selected=-1;}
             if(command==moveClip)session.move(*c,editSampleValue(start));
             if(command==trimClip)session.trim(*c,editSampleValue(start),editSampleValue(end));
             if(command==envelope){auto* audio=dynamic_cast<te::WaveAudioClip*>(c);require(audio!=nullptr,"Select audio clip");session.setEnvelope(*audio,float(editNumberValue(gain)),editSampleValue(fadeIn),editSampleValue(fadeOut));}
