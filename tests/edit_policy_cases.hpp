@@ -55,6 +55,11 @@ static void editPolicyTest(Session& original){
         check(!edit_policy::planShuffleRemove(three,1,true),"Shuffle locked must not plan removal");
     }
 
+    // T3-A3 · Spot 起点解析
+    check(edit_policy::parseSpotStart("0")==0&&edit_policy::parseSpotStart("96000")==96000&&edit_policy::parseSpotStart("9223372036854775807")==9223372036854775807LL,"parseSpotStart valid integers");
+    check(!edit_policy::parseSpotStart("").has_value()&&!edit_policy::parseSpotStart(" ").has_value()&&!edit_policy::parseSpotStart(" 12").has_value()&&!edit_policy::parseSpotStart("12 ").has_value()&&!edit_policy::parseSpotStart("1 2").has_value(),"parseSpotStart must reject empty/whitespace");
+    check(!edit_policy::parseSpotStart("-1").has_value()&&!edit_policy::parseSpotStart("+5").has_value()&&!edit_policy::parseSpotStart("1.5").has_value()&&!edit_policy::parseSpotStart("abc").has_value()&&!edit_policy::parseSpotStart("12a").has_value()&&!edit_policy::parseSpotStart("9223372036854775808").has_value(),"parseSpotStart must reject signs/decimals/letters/overflow");
+
     // T3-A2 · Shuffle 接入 Session：一次性落位 / 删除 ripple 都只占一步 undo
     {
         auto dir=original.root.getChildFile("edit-policy");require(dir.createDirectory().wasOk(),"edit-policy directory failed");Session s(dir);

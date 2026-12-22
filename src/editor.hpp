@@ -103,6 +103,26 @@ public:
  TrackLayout layoutOf(te::Clip& target)const{TrackLayout out;auto* track=target.getClipTrack();if(track==nullptr)return out;for(auto* clip:track->getClips()){out.spans.push_back({Session::samples(clip->getPosition().getStart()),Session::samples(clip->getPosition().getEnd()),int(out.clips.size())});out.clips.push_back(clip);}return out;}
  std::vector<std::pair<te::Clip*,int64_t>> shuffleRemovePlan(te::Clip& target)const{auto layout=layoutOf(target);int removeIndex=-1;for(size_t i=0;i<layout.clips.size();++i)if(layout.clips[i]==&target)removeIndex=int(i);auto plan=edit_policy::planShuffleRemove(layout.spans,removeIndex,shuffleLocked);std::vector<std::pair<te::Clip*,int64_t>> moves;if(!plan)return moves;for(size_t i=0;i<layout.clips.size();++i)if(int(i)!=removeIndex&&(*plan)[i]!=layout.spans[i].start)moves.push_back({layout.clips[i],(*plan)[i]});return moves;}
  std::vector<std::pair<te::Clip*,int64_t>> shuffleMovePlan(te::Clip& target,int64_t dropSample)const{auto layout=layoutOf(target);int moving=-1;for(size_t i=0;i<layout.clips.size();++i)if(layout.clips[i]==&target)moving=int(i);auto plan=edit_policy::planShuffleMove(layout.spans,moving,dropSample,shuffleLocked);std::vector<std::pair<te::Clip*,int64_t>> moves;if(!plan)return moves;for(size_t i=0;i<layout.clips.size();++i)if((*plan)[i]!=layout.spans[i].start)moves.push_back({layout.clips[i],(*plan)[i]});return moves;}
+ // 定点模式：解析并提交落点。输入非法/片段失效时拒绝（不进入事务，状态栏由 onSpotRejected 提示）。
+ std::function<void()> onSpotRejected;
+ bool commitSpot(te::Clip* clip,const juce::String& text){
+  if(clip==nullptr||!session.contains(*clip)){if(onSpotRejected)onSpotRejected();return false;}
+  auto value=edit_policy::parseSpotStart(text);
+  if(!value){if(onSpotRejected)onSpotRejected();return false;}
+  auto task=[this,clip,target=*value]{session.move(*clip,target);};
+  if(execute)execute(task);else task();
+  return true;
+ }
+ void promptSpotStart(te::Clip* clip,int64_t proposed){
+  auto* window=new juce::AlertWindow(zh("定点模式 · 起点"),zh("输入起点采样（非负整数）"),juce::MessageBoxIconType::NoIcon);
+  window->addTextEditor("start",juce::String(proposed),zh("起点 · 采样"));
+  window->addButton(zh("确定"),1,juce::KeyPress(juce::KeyPress::returnKey));
+  window->addButton(zh("取消"),0,juce::KeyPress(juce::KeyPress::escapeKey));
+  juce::Component::SafePointer<Timeline> safe(this);
+  window->enterModalState(true,juce::ModalCallbackFunction::create([safe,window,clip](int result){
+   if(safe&&result==1&&clip!=nullptr)safe->commitSpot(clip,window->getTextEditorContents("start"));
+  }),true);
+ }
  int minHeight=500;
  void setMinHeight(int h){h=std::max(240,h);if(h==minHeight)return;minHeight=h;refresh();}
  void refresh(){setSize(std::max(1200,x(std::max<int64_t>(2880000,Session::samples(tracktion::TimePosition::fromSeconds(session.edit->getLength().inSeconds()))+480000))),std::max(minHeight,(te::getAudioTracks(*session.edit).size()+1)*EditStyle::rowHeight));repaint();}
@@ -156,6 +176,7 @@ public:
     if(!moves.empty())execute([this,moves]{session.applyShuffle(moves);});
     return;
    }
+   if(mode==EditMode::Spot){promptSpotStart(c,std::max<int64_t>(0,dragStart+delta));return;}
    const int64_t target=edit_policy::dragTarget(dragStart,delta,grid,mode==EditMode::Grid);
    execute([this,c,target]{session.move(*c,target);});
    return;
@@ -318,7 +339,7 @@ public:
   for(auto* c:std::initializer_list<juce::Component*>{&mute,&solo,&preSend,&outputTrack,&applyMix,&busButton,&routeButton,&sendButton,&exportDepth,&cancelExport})addChildComponent(c);
   applyMix.onClick=[this]{action([this]{if(timeline.selectedTrack>=0)session.setMix(timeline.selectedTrack,float(editNumberValue(trackDb)),float(editNumberValue(trackPan)),mute.getToggleState(),solo.getToggleState());session.setMaster(float(editNumberValue(masterDb)));});};busButton.onClick=[this]{action([this]{timeline.selectedTrack=session.addBus();});};routeButton.onClick=[this]{action([this]{session.route(timeline.selectedTrack,outputTrack.getSelectedId()-2);});};sendButton.onClick=[this]{action([this]{session.addSend(timeline.selectedTrack,outputTrack.getSelectedId()-2,float(editNumberValue(sendDb)),preSend.getToggleState());});};
   exportDepth.addItem(zh("PCM 24 位"),24);exportDepth.addItem(zh("浮点 32 位"),32);exportDepth.setSelectedId(24);cancelExport.onClick=[this]{action([this]{exportJob.cancel();});};properties.onClick=[this]{bottomMode=bottomMode==1?0:1;resized();};tasks.onClick=[this]{bottomMode=bottomMode==2?0:2;resized();};routing.onClick=[this]{bottomMode=bottomMode==3?0:3;syncMixer();resized();};
-  timeline.changed=[this]{grabKeyboardFocus();syncInspector();};timeline.execute=[this](auto fn){action([this,fn]{fn();syncInspector();});};counter.setColour(juce::Label::backgroundColourId,EditStyle::lcd);counter.setColour(juce::Label::textColourId,EditStyle::green);counter.setFont(juce::Font(juce::FontOptions(15).withStyle("Bold")));counter.setJustificationType(juce::Justification::centredLeft);counter.setBorderSize(juce::BorderSize<int>(4,10,4,6));counter.setMinimumHorizontalScale(1.0f);counter.setTooltip(zh("光标时间码 · 30fps显示基准；下行为分秒，不代表视频同步已接入"));status.setFont(juce::FontOptions(11));status.setText(zh("就绪 · 离线编辑"),juce::dontSendNotification);version.setFont(juce::FontOptions(11));version.setColour(juce::Label::textColourId,EditStyle::muted);version.setJustificationType(juce::Justification::right);version.setText(juce::String::fromUTF8("DAW 工作站 | v0.1.8"),juce::dontSendNotification);
+  timeline.changed=[this]{grabKeyboardFocus();syncInspector();};timeline.execute=[this](auto fn){action([this,fn]{fn();syncInspector();});};timeline.onSpotRejected=[this]{status.setText(zh("未执行：定点起点需为非负整数采样"),juce::dontSendNotification);};counter.setColour(juce::Label::backgroundColourId,EditStyle::lcd);counter.setColour(juce::Label::textColourId,EditStyle::green);counter.setFont(juce::Font(juce::FontOptions(15).withStyle("Bold")));counter.setJustificationType(juce::Justification::centredLeft);counter.setBorderSize(juce::BorderSize<int>(4,10,4,6));counter.setMinimumHorizontalScale(1.0f);counter.setTooltip(zh("光标时间码 · 30fps显示基准；下行为分秒，不代表视频同步已接入"));status.setFont(juce::FontOptions(11));status.setText(zh("就绪 · 离线编辑"),juce::dontSendNotification);version.setFont(juce::FontOptions(11));version.setColour(juce::Label::textColourId,EditStyle::muted);version.setJustificationType(juce::Justification::right);version.setText(juce::String::fromUTF8("DAW 工作站 | v0.1.8"),juce::dontSendNotification);
   brandImage=juce::ImageCache::getFromMemory(BinaryData::brand_png,BinaryData::brand_pngSize);
   brandComp.setImage(brandImage);brandComp.setInterceptsMouseClicks(false,false);brandComp.setBufferedToImage(true);
   if(persist)if(auto xml=juce::XmlDocument::parse(layoutFile())){leftWidth=std::clamp(xml->getIntAttribute("left",165),130,260);rightWidth=std::clamp(xml->getIntAttribute("right",190),145,320);showLeft=xml->getBoolAttribute("showLeft",true);showRight=xml->getBoolAttribute("showRight",true);timeline.scale=std::clamp(xml->getDoubleAttribute("zoom",12),5.0,1000.0);zoom.setValue(timeline.scale,juce::dontSendNotification);EditStyle::rowHeight=std::clamp(xml->getIntAttribute("rowHeight",64),EditStyle::rowHeightMin,EditStyle::rowHeightMax);}
