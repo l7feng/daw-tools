@@ -7,6 +7,7 @@
 #include "stem_job.hpp"
 #include "../tests/export_cases.hpp"
 #include "editor.hpp"
+#include "../tests/edit_policy_cases.hpp"
 #include "../tests/plugin_ui_cases.hpp"
 #include "../tests/workspace_cases.hpp"
 #include "../tests/interaction_cases.hpp"
@@ -47,7 +48,7 @@ public:
             else if(args.contains("--ui-snapshot")){MainPanel panel(*session);panel.setSize(1600,900);auto shot=panel.createComponentSnapshot(panel.getLocalBounds());juce::PNGImageFormat png;auto stream=root.getChildFile("gui-preview.png").createOutputStream();require(stream&&png.writeImageToStream(shot,*stream),"GUI snapshot failed");quit();}
             else if(args.contains("--stem-worker")){stemWorker(*session);quit();}
             else if(args.contains("--render-worker")){renderWorker(*session);quit();}
-            else if(args.contains("--self-test")) {offlineTest(*session);editorTest(*session);crossfadeTest(*session);mixerTest(*session);exportTest(*session);root.getChildFile("PASS.txt").replaceWithText("Offline signal and persistence passed; no audio devices opened.");quit();}
+            else if(args.contains("--self-test")) {offlineTest(*session);editorTest(*session);crossfadeTest(*session);mixerTest(*session);exportTest(*session);editPolicyTest(*session);root.getChildFile("PASS.txt").replaceWithText("Offline signal and persistence passed; no audio devices opened.");quit();}
             else {if(args.contains("--gui-input-probe")&&root.getChildFile("probe.tracktionedit").existsAsFile())session->openProject(root.getChildFile("probe.tracktionedit"));window=std::make_unique<Window>(*session,!args.contains("--gui-input-probe"));if(args.contains("--gui-input-probe"))if(auto* panel=dynamic_cast<MainPanel*>(window->getContentComponent()))panel->inputProbe=true;}
         } catch(const std::exception& e) {root.getChildFile("FAIL.txt").replaceWithText(e.what());setApplicationReturnValue(1);quit();}
     }

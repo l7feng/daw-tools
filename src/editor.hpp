@@ -2,7 +2,10 @@
 #include <map>
 #include <array>
 #include <charconv>
+#include <optional>
+#include <vector>
 #include "i18n.hpp"
+#include "edit_policy.hpp"
 // 界面文字统一入口：中文为源，英文按语言表查；调用处不再直接构造字符串。
 inline juce::String zh(const char* text){return i18n::tr(text);}
 #include "plugin_panel.hpp"
@@ -193,7 +196,75 @@ public:Session& s;bool clips;int selected=-1;std::function<void(int)> chosen;exp
 };
 class MainPanel final:public juce::Component,public juce::FileDragAndDropTarget,private juce::Timer,private juce::MenuBarModel {
 public:
- enum Command {addTrack,importFile,saveProject,openProject,saveCopy,undoEdit,redoEdit,splitClip,copyClip,removeClip,moveClip,trimClip,envelope,exportWave,saveUserTemplate,openUserTemplate,relinkMedia,crossfadeClips,recovery,plugins};
+ enum Command {addTrack,importFile,saveProject,openProject,saveCopy,undoEdit,redoEdit,splitClip,copyClip,removeClip,moveClip,trimClip,envelope,exportWave,saveUserTemplate,openUserTemplate,relinkMedia,crossfadeClips,recovery,plugins,
+  // 追加命令只能放在末尾：既有 0..19 与 buttons[] 下标一一对应。
+  modeShuffle,modeSlip,modeSpot,modeGrid,toolSelector,toolTrimmer,toolGrabber,toolSmart,cycleEditMode,healClip,nextBoundary,prevBoundary};
+ // 命令注册表（唯一真源）：按钮文字、菜单名、默认键位都取自这里。
+ struct CommandSpec{Command cmd;const char* name;const char* category;juce::KeyPress key;std::optional<juce::KeyPress> altKey;};
+ static juce::KeyPress specKey(int code,int mods=0){return juce::KeyPress(code,juce::ModifierKeys(mods),0);}
+ static const std::vector<CommandSpec>& commandSpecs(){
+  static const std::vector<CommandSpec> specs={
+   {addTrack,"添加轨道","轨道",{},{}},
+   {importFile,"导入音频","文件",specKey('I',juce::ModifierKeys::ctrlModifier),{}},
+   {saveProject,"保存","文件",specKey('S',juce::ModifierKeys::ctrlModifier),{}},
+   {openProject,"打开","文件",specKey('O',juce::ModifierKeys::ctrlModifier),{}},
+   {saveCopy,"另存为","文件",{},{}},
+   {undoEdit,"撤销","编辑",specKey('Z',juce::ModifierKeys::ctrlModifier),{}},
+   {redoEdit,"重做","编辑",specKey('Z',juce::ModifierKeys::ctrlModifier|juce::ModifierKeys::shiftModifier),specKey('Y',juce::ModifierKeys::ctrlModifier)},
+   {splitClip,"切分","片段",specKey('E',juce::ModifierKeys::ctrlModifier),{}},
+   {copyClip,"复制","片段",{},{}},
+   {removeClip,"删除片段","片段",specKey(juce::KeyPress::deleteKey),{}},
+   {moveClip,"移动","片段",{},{}},
+   {trimClip,"裁剪","片段",{},{}},
+   {envelope,"应用增益/淡化","片段",{},{}},
+   {exportWave,"导出 WAV","文件",{},{}},
+   {saveUserTemplate,"保存自定模板","文件",{},{}},
+   {openUserTemplate,"从模板新建","文件",{},{}},
+   {relinkMedia,"重定位素材","片段",{},{}},
+   {crossfadeClips,"交叉淡化","片段",{},{}},
+   {recovery,"保存恢复点","文件",{},{}},
+   {plugins,"插件链","轨道",{},{}},
+   {modeShuffle,"拖曳","编辑模式",specKey(juce::KeyPress::F1Key),specKey('1',juce::ModifierKeys::altModifier)},
+   {modeSlip,"滑动","编辑模式",specKey(juce::KeyPress::F2Key),specKey('2',juce::ModifierKeys::altModifier)},
+   {modeSpot,"定点","编辑模式",specKey(juce::KeyPress::F3Key),specKey('3',juce::ModifierKeys::altModifier)},
+   {modeGrid,"网格","编辑模式",specKey(juce::KeyPress::F4Key),specKey('4',juce::ModifierKeys::altModifier)},
+   {toolSelector,"选择","工具",specKey(juce::KeyPress::F7Key),{}},
+   {toolTrimmer,"裁剪","工具",specKey(juce::KeyPress::F6Key),{}},
+   {toolGrabber,"抓取","工具",specKey(juce::KeyPress::F8Key),{}},
+   {toolSmart,"智能","工具",specKey('7',juce::ModifierKeys::ctrlModifier),{}},
+   {cycleEditMode,"循环编辑模式","编辑模式",specKey('\''),{}},
+   {healClip,"复原切分","片段",specKey('H',juce::ModifierKeys::ctrlModifier),{}},
+   {nextBoundary,"下一片段边界","导航",specKey(juce::KeyPress::tabKey),{}},
+   {prevBoundary,"上一片段边界","导航",specKey(juce::KeyPress::tabKey,juce::ModifierKeys::shiftModifier),{}},
+  };
+  return specs;
+ }
+ static const CommandSpec* findCommand(Command cmd){for(auto& s:commandSpecs())if(s.cmd==cmd)return &s;return nullptr;}
+ static const CommandSpec* findCommandForKey(const juce::KeyPress& key){
+  const int mask=juce::ModifierKeys::allKeyboardModifiers,mods=key.getModifiers().getRawFlags()&mask;
+  for(auto& s:commandSpecs())for(const auto* candidate:{&s.key,s.altKey?&*s.altKey:nullptr}){
+   if(candidate==nullptr||candidate->getKeyCode()<=0)continue;
+   if((candidate->getModifiers().getRawFlags()&mask)!=mods)continue;
+   const int a=candidate->getKeyCode(),b=key.getKeyCode();
+   if(a==b||(a<256&&b<256&&std::tolower(a)==std::tolower(b)))return &s;
+  }
+  return nullptr;
+ }
+ static juce::String shortcutText(const juce::KeyPress& key){
+  if(key.getKeyCode()<=0)return {};
+  juce::String text;
+  if(key.getModifiers().isCtrlDown())text<<"Ctrl+";
+  if(key.getModifiers().isShiftDown())text<<"Shift+";
+  if(key.getModifiers().isAltDown())text<<"Alt+";
+  const int code=key.getKeyCode();
+  if(code>=juce::KeyPress::F1Key&&code<=juce::KeyPress::F12Key)text<<"F"<<juce::String(1+code-juce::KeyPress::F1Key);
+  else if(code==juce::KeyPress::deleteKey)text<<"Delete";
+  else if(code==juce::KeyPress::tabKey)text<<"Tab";
+  else if(code==juce::KeyPress::escapeKey)text<<"Esc";
+  else if(code>32&&code<127)text<<juce::String::charToString(juce::juce_wchar(std::toupper(code)));
+  else text<<key.getTextDescription();
+  return text;
+ }
  EditStyle::Look look;juce::TooltipWindow tips{this,650};ExportJob exportJob;juce::TextButton cancelExport{zh("取消导出")};juce::ComboBox exportDepth;
  Session& session;Timeline timeline;TimeRuler ruler;SyncViewport viewport,trackViewport;juce::Component strips;juce::Viewport navViewport,clipViewport;SideList nav,clipList;
  juce::MenuBarComponent menu{this};juce::Label title,status,help,counter,version;juce::Image brandImage;juce::ImageComponent brandComp;juce::Rectangle<int> brandBounds;std::array<juce::Label,10> fieldLabels;juce::Label clipHeading,mixHeading;
@@ -207,8 +278,7 @@ public:
   for(auto* c:std::initializer_list<juce::Component*>{&menu,&viewport,&trackViewport,&ruler,&navViewport,&clipViewport,&status,&version,&counter,&zoom,&snap,&properties,&tasks,&routing,&gridSize,&rowMinus,&rowPlus,&brandComp})addAndMakeVisible(*c);
   viewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;trackViewport.setViewPosition(0,a.getY());syncingScroll=false;}ruler.scrollX=a.getX();ruler.repaint();};trackViewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;viewport.setViewPosition(viewport.getViewPositionX(),a.getY());syncingScroll=false;}};
   nav.chosen=[this](int i){selectTrack(i<te::getAudioTracks(*session.edit).size()?i:-1,true);};clipList.chosen=[this](int i){timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=i;auto* c=session.clips()[i];timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(c->getTrack()));timeline.cursor=Session::samples(c->getPosition().getStart());viewport.setViewPosition(std::max(0,timeline.x(timeline.cursor)-40),timeline.selectedTrack*EditStyle::rowHeight);syncInspector();};
-  const std::pair<const char*,Command> specs[]={{"添加轨道",addTrack},{"导入音频",importFile},{"保存",saveProject},{"打开",openProject},{"另存为",saveCopy},{"撤销",undoEdit},{"重做",redoEdit},{"切分",splitClip},{"复制",copyClip},{"删除片段",removeClip},{"移动",moveClip},{"裁剪",trimClip},{"应用增益/淡化",envelope},{"导出 WAV",exportWave},{"保存自定模板",saveUserTemplate},{"从模板新建",openUserTemplate},{"重定位素材",relinkMedia},{"交叉淡化",crossfadeClips},{"保存恢复点",recovery},{"插件链",plugins}};
-  for(auto [label,command]:specs){auto b=std::make_unique<juce::TextButton>(zh(label));b->setWantsKeyboardFocus(false);b->onClick=[this,command]{perform(command);};addChildComponent(*b);buttons.push_back(std::move(b));}
+  for(auto& spec:commandSpecs()){auto b=std::make_unique<juce::TextButton>(zh(spec.name));b->setWantsKeyboardFocus(false);b->onClick=[this,cmd=spec.cmd]{perform(cmd);};addChildComponent(*b);buttons.push_back(std::move(b));}
   const char* modesText[]={"滑移","替换","自由","网格"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i>=2);b.setTooltip(i<2?zh("此编辑模式尚未接入"):zh("切换自由编辑/网格吸附"));b.onClick=[this,i]{snap.setToggleState(i==3,juce::dontSendNotification);setGrid();};}
   const char* toolText[]={"选择","裁剪","抓取"};for(int i=0;i<3;++i){auto& b=tools[size_t(i)];b.setButtonText(zh(toolText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.onClick=[this,i]{setTool(i);};}setTool(0);rowMinus.setWantsKeyboardFocus(false);rowPlus.setWantsKeyboardFocus(false);rowMinus.setTooltip(zh("行高：变窄"));rowPlus.setTooltip(zh("行高：变宽"));rowMinus.onClick=[this]{setRowHeight(EditStyle::rowHeight-EditStyle::rowHeightStep);};rowPlus.onClick=[this]{setRowHeight(EditStyle::rowHeight+EditStyle::rowHeightStep);};
   const char* transportText[]={"|<","<<",">", "■", "录音"};for(int i=0;i<5;++i){auto& b=transport[size_t(i)];b.setButtonText(i==4?zh(transportText[i]):juce::String(transportText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i==0);b.setTooltip(i==0?zh("定位到工程开头"):i==4?zh("录音工作流暂缓"):zh("设备播放尚未接入此编辑窗口"));}transport[0].onClick=[this]{timeline.cursor=0;viewport.setViewPosition(0,viewport.getViewPositionY());cursor.setText("0",false);updateCounter();timeline.repaint();ruler.repaint();};
@@ -287,9 +357,33 @@ public:
  void inputEvent(const juce::String& event){if(!inputProbe)return;lastInputEvent=event;++inputEventCount;session.root.getChildFile("gui-input-events.log").appendText(event+"\n");writeInputProbe();}
  void writeInputProbe(){auto* out=new juce::DynamicObject;auto* focus=juce::Component::getCurrentlyFocusedComponent();juce::String focusId;for(auto* c=focus;c&&focusId.isEmpty();c=c->getParentComponent())focusId=c->getComponentID();out->setProperty("focus",focusId);out->setProperty("last_event",lastInputEvent);out->setProperty("event_count",inputEventCount);out->setProperty("start",start.getText());out->setProperty("end",end.getText());out->setProperty("cursor_text",cursor.getText());out->setProperty("cursor",double(timeline.cursor));out->setProperty("selected_track",timeline.selectedTrack);out->setProperty("scale",timeline.scale);out->setProperty("zoom_anchor_sample",zoomAnchorSample);out->setProperty("zoom_anchor_pixel",zoomAnchorPixel);out->setProperty("scroll_x",viewport.getViewPositionX());out->setProperty("scroll_y",viewport.getViewPositionY());out->setProperty("ruler_x",ruler.scrollX);out->setProperty("time_start",double(timeline.selectionStart));out->setProperty("time_end",double(timeline.selectionEnd));juce::Array<juce::var> names,editors,clips;for(auto* t:te::getAudioTracks(*session.edit))names.add(t->getName());for(auto& row:rows)editors.add(row->name.getText());for(auto* c:session.clips()){auto* item=new juce::DynamicObject;item->setProperty("start",double(Session::samples(c->getPosition().getStart())));item->setProperty("end",double(Session::samples(c->getPosition().getEnd())));clips.add(juce::var(item));}out->setProperty("track_names",names);out->setProperty("editor_names",editors);out->setProperty("clips",clips);session.root.getChildFile("gui-input-state.json").replaceWithText(juce::JSON::toString(juce::var(out)));}
  juce::StringArray getMenuBarNames()override{return {zh("文件"),zh("编辑"),zh("视图"),zh("轨道"),zh("片段"),zh("选项"),zh("窗口"),zh("帮助")};}
- juce::PopupMenu getMenuForIndex(int index,const juce::String&)override{juce::PopupMenu m;auto item=[&](Command c,const char* text){m.addItem(100+int(c),zh(text));};if(index==0){item(openProject,"打开工程…");item(importFile,"导入音频…");item(saveProject,"保存    Ctrl+S");item(saveCopy,"另存为…");m.addSeparator();item(recovery,"保存恢复点");item(saveUserTemplate,"保存用户模板…");item(openUserTemplate,"从用户模板新建…");item(relinkMedia,"重定位素材…");m.addSeparator();item(exportWave,"导出 WAV…");}if(index==1){item(undoEdit,"撤销    Ctrl+Z");item(redoEdit,"重做    Ctrl+Shift+Z");item(copyClip,"复制到光标");item(removeClip,"删除片段    Delete");}if(index==2){m.addItem(1,zh("轨道列表"),true,showLeft);m.addItem(2,zh("片段列表"),true,showRight);m.addItem(3,zh("片段属性"),true,bottomMode==1);m.addItem(4,zh("路由属性"),true,bottomMode==3);m.addSeparator();m.addItem(5,zh("恢复默认布局"));}if(index==3){item(addTrack,"新建音轨");m.addItem(6,zh("新建总线"));item(plugins,"插件链…");}if(index==4){item(splitClip,"在光标处切分");item(moveClip,"移动至属性起点");item(trimClip,"按属性范围裁剪");item(envelope,"应用增益与淡化");item(crossfadeClips,"交叉淡化");}if(index==5){m.addItem(7,zh("网格吸附"),true,snap.getToggleState());m.addItem(8,zh("时间码显示：30 fps"),false);}if(index==6){item(plugins,"当前轨道插件链…");m.addItem(9,zh("后台任务"));}if(index==7){m.addItem(10,zh("DAW 工作站"),false);m.addItem(11,zh("设备播放/录音尚未接入此窗口"),false);}return m;}
+ juce::PopupMenu getMenuForIndex(int index,const juce::String&)override{
+  juce::PopupMenu m;
+  auto item=[&](Command c,const char* text=nullptr){
+   auto* spec=findCommand(c);juce::PopupMenu::Item entry(zh(text?text:(spec?spec->name:"")));entry.itemID=100+int(c);
+   if(spec)if(auto shortcut=shortcutText(spec->key);shortcut.isNotEmpty())entry.shortcutKeyDescription=shortcut;
+   m.addItem(entry);
+  };
+  if(index==0){item(openProject,"打开工程…");item(importFile,"导入音频…");item(saveProject,"保存");item(saveCopy,"另存为…");m.addSeparator();item(recovery,"保存恢复点");item(saveUserTemplate,"保存用户模板…");item(openUserTemplate,"从用户模板新建…");item(relinkMedia,"重定位素材…");m.addSeparator();item(exportWave,"导出 WAV…");}
+  if(index==1){item(undoEdit,"撤销");item(redoEdit,"重做");item(copyClip,"复制到光标");item(removeClip,"删除片段");}
+  if(index==2){m.addItem(1,zh("轨道列表"),true,showLeft);m.addItem(2,zh("片段列表"),true,showRight);m.addItem(3,zh("片段属性"),true,bottomMode==1);m.addItem(4,zh("路由属性"),true,bottomMode==3);m.addSeparator();m.addItem(5,zh("恢复默认布局"));}
+  if(index==3){item(addTrack,"新建音轨");m.addItem(6,zh("新建总线"));item(plugins,"插件链…");}
+  if(index==4){item(splitClip,"在光标处切分");item(moveClip,"移动至属性起点");item(trimClip,"按属性范围裁剪");item(envelope,"应用增益与淡化");item(crossfadeClips,"交叉淡化");}
+  if(index==5){m.addItem(7,zh("网格吸附"),true,snap.getToggleState());m.addItem(8,zh("时间码显示：30 fps"),false);}
+  if(index==6){item(plugins,"当前轨道插件链…");m.addItem(9,zh("后台任务"));}
+  if(index==7){m.addItem(10,zh("DAW 工作站"),false);m.addItem(11,zh("设备播放/录音尚未接入此窗口"),false);}
+  return m;
+ }
  void menuItemSelected(int id,int)override{if(id>=100){perform(Command(id-100));return;}if(id==1)showLeft=!showLeft;if(id==2)showRight=!showRight;if(id==3)bottomMode=bottomMode==1?0:1;if(id==4)bottomMode=bottomMode==3?0:3;if(id==5){showLeft=showRight=true;leftWidth=165;rightWidth=190;bottomMode=0;zoom.setValue(12);}if(id==6)busButton.onClick();if(id==7){snap.setToggleState(!snap.getToggleState(),juce::dontSendNotification);setGrid();}if(id==9)bottomMode=2;resized();}
- bool keyPressed(const juce::KeyPress& incoming)override{auto key=editInputKey(incoming);inputEvent("workspace-key-"+key.getTextDescription());if(key.getModifiers().isCommandDown()&&key.getKeyCode()=='S'){perform(saveProject);return true;}auto* focus=juce::Component::getCurrentlyFocusedComponent();for(auto* c=focus;c&&c!=this;c=c->getParentComponent())if(dynamic_cast<juce::TextEditor*>(c)||dynamic_cast<juce::ComboBox*>(c))return false;if(key.isKeyCode(juce::KeyPress::escapeKey)){timeline.cancelDrag();return true;}if(key.getModifiers().isCommandDown()){if(key.getKeyCode()=='Z'){perform(key.getModifiers().isShiftDown()?redoEdit:undoEdit);return true;}if(key.getKeyCode()=='Y'){perform(redoEdit);return true;}if(key.getKeyCode()=='S'){perform(saveProject);return true;}if(key.getKeyCode()=='O'){perform(openProject);return true;}if(key.getKeyCode()=='I'){perform(importFile);return true;}}if(key.getKeyCode()==juce::KeyPress::deleteKey){perform(removeClip);return true;}return false;}
+ bool keyPressed(const juce::KeyPress& incoming)override{
+  auto key=editInputKey(incoming);inputEvent("workspace-key-"+key.getTextDescription());
+  // Ctrl+S 保持在焦点守卫之前：文本框内也能保存（与旧行为一致）。
+  if(auto* spec=findCommandForKey(key);spec&&spec->cmd==saveProject){perform(saveProject);return true;}
+  auto* focus=juce::Component::getCurrentlyFocusedComponent();for(auto* c=focus;c&&c!=this;c=c->getParentComponent())if(dynamic_cast<juce::TextEditor*>(c)||dynamic_cast<juce::ComboBox*>(c))return false;
+  if(key.isKeyCode(juce::KeyPress::escapeKey)){timeline.cancelDrag();return true;}
+  if(auto* spec=findCommandForKey(key)){perform(spec->cmd);return true;}
+  return false;
+ }
  bool isInterestedInFileDrag(const juce::StringArray& files)override{for(auto f:files)if(juce::File(f).hasFileExtension("wav;bwf;aif;aiff;flac"))return true;return false;}
  void filesDropped(const juce::StringArray& files,int x,int y)override{action([this,files,x,y]{auto pos=timeline.getLocalPoint(this,juce::Point<int>{x,y});if(viewport.getBounds().contains(x,y)){timeline.cursor=timeline.at(float(pos.x));int row=pos.y/EditStyle::rowHeight;timeline.selectedTrack=std::min(row,te::getAudioTracks(*session.edit).size());}for(auto& f:files)import(juce::File(f));});}
  void timerCallback()override{syncRows();if(inputProbe)writeInputProbe();if(exportJob.active){try{juce::String result;if(exportJob.poll(result))status.setText(result=="cancelled"?zh("导出已取消；未生成目标文件"):zh("导出完成：")+result,juce::dontSendNotification);else status.setText(zh("后台导出：")+juce::String(int(exportJob.progress()*100))+"%",juce::dontSendNotification);}catch(const std::exception& e){status.setText(zh("导出失败：")+juce::String::fromUTF8(e.what()),juce::dontSendNotification);}}cancelExport.setEnabled(exportJob.active);if(++snapshotTicks<300)return;snapshotTicks=0;auto changed=session.edit->getTimeOfLastChange().toMilliseconds();if(session.edit->hasChangedSinceSaved()&&changed>lastSnapshot){action([this,changed]{session.checkpoint();lastSnapshot=changed;});}}

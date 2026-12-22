@@ -47,7 +47,7 @@ if(STUDIO_BUILD_ENGINE)
   endif()
   target_sources(DawTools PRIVATE src/workbench.cpp)
   set_property(SOURCE src/workbench.cpp PROPERTY OBJECT_DEPENDS
-    "${CMAKE_SOURCE_DIR}/src/plugin_scan.hpp;${CMAKE_SOURCE_DIR}/src/export_job.hpp;${CMAKE_SOURCE_DIR}/src/session.hpp;${CMAKE_SOURCE_DIR}/src/editor.hpp;${CMAKE_SOURCE_DIR}/tests/offline_cases.hpp;${CMAKE_SOURCE_DIR}/tests/editor_cases.hpp;${CMAKE_SOURCE_DIR}/tests/mixer_cases.hpp;${CMAKE_SOURCE_DIR}/tests/export_cases.hpp")
+    "${CMAKE_SOURCE_DIR}/src/plugin_scan.hpp;${CMAKE_SOURCE_DIR}/src/export_job.hpp;${CMAKE_SOURCE_DIR}/src/session.hpp;${CMAKE_SOURCE_DIR}/src/editor.hpp;${CMAKE_SOURCE_DIR}/src/edit_policy.hpp;${CMAKE_SOURCE_DIR}/tests/offline_cases.hpp;${CMAKE_SOURCE_DIR}/tests/editor_cases.hpp;${CMAKE_SOURCE_DIR}/tests/mixer_cases.hpp;${CMAKE_SOURCE_DIR}/tests/export_cases.hpp;${CMAKE_SOURCE_DIR}/tests/edit_policy_cases.hpp")
   target_compile_features(DawTools PRIVATE cxx_std_20)
   set(STUDIO_DATA_ROOT "D:/Apps/dawtools/data" CACHE PATH "Runtime data directory for DAW Tools")
   target_compile_definitions(DawTools PRIVATE
