@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <stdexcept>
 #include <filesystem>
+#include <algorithm>
 #include <vector>
 #include <utility>
 namespace te = tracktion::engine;
@@ -249,6 +250,36 @@ public:
         begin("Shuffle remove");
         clip.removeFromParent();
         for(auto& item:starts)item.first->setStart(time(item.second),false,true);
+    }
+    // 复原切分（Heal Separation）：前一段必须与 clip 同轨紧贴、同源且源偏移连续；
+    // 把前一段的右端延到 clip 的 end，再移除 clip。全程一个事务，undo 一步回到切分态。返回合并后的前一段。
+    te::Clip* heal(te::Clip& clip) {
+        require(contains(clip),"Invalid clip");
+        auto* track=clip.getClipTrack();require(track!=nullptr,"Invalid track");
+        const auto clipPos=clip.getPosition();
+        const int64_t clipStart=samples(clipPos.getStart()),clipEnd=samples(clipPos.getEnd());
+        te::Clip* prev=nullptr;
+        for(auto* other:track->getClips())if(other!=&clip&&samples(other->getPosition().getEnd())==clipStart){prev=other;break;}
+        require(prev!=nullptr,"Heal requires an adjacent preceding clip on the same track");
+        const auto hashOf=[](te::Clip& c){return c.state.getProperty("studioSourceSHA256").toString();};
+        const auto prevHash=hashOf(*prev),clipHash=hashOf(clip);
+        const auto prevFile=prev->getCurrentSourceFile(),clipFile=clip.getCurrentSourceFile();
+        const bool sameSource=(prevHash.isNotEmpty()&&prevHash==clipHash)||(prevFile==clipFile&&prevFile.existsAsFile());
+        require(sameSource,"Heal requires clips from the same source");
+        const auto prevPos=prev->getPosition();
+        const int64_t prevOffset=std::llround(prevPos.getOffset().inSeconds()*48000.0),clipOffset=std::llround(clipPos.getOffset().inSeconds()*48000.0);
+        require(prevOffset+(samples(prevPos.getEnd())-samples(prevPos.getStart()))==clipOffset,"Heal requires continuous source offsets");
+        begin("Heal separation");
+        prev->setEnd(clipPos.getEnd(),true);
+        clip.removeFromParent();
+        return prev;
+    }
+    // Tab / Shift+Tab 跳转用的片段边界（采样、排序去重，恒含 0）。trackIndex=-1 表示全部音频轨。
+    std::vector<int64_t> clipBoundaries(int trackIndex=-1) const {
+        std::vector<int64_t> result{0};
+        auto tracks=te::getAudioTracks(*edit);
+        for(int i=0;i<tracks.size();++i){if(trackIndex>=0&&i!=trackIndex)continue;for(auto* clip:tracks[i]->getClips()){result.push_back(samples(clip->getPosition().getStart()));result.push_back(samples(clip->getPosition().getEnd()));}}
+        std::sort(result.begin(),result.end());result.erase(std::unique(result.begin(),result.end()),result.end());return result;
     }
     void setEnvelope(te::WaveAudioClip& clip,float db,int64_t fadeIn,int64_t fadeOut) {
         const auto length=samples(clip.getPosition().getEnd())-samples(clip.getPosition().getStart());

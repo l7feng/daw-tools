@@ -399,6 +399,15 @@ public:
     void import(const juce::File& f){int track=std::clamp(timeline.selectedTrack,0,te::getAudioTracks(*session.edit).size());auto* imported=session.importAudio(f,track,timeline.cursor);timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=session.clips().indexOf(imported);timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(imported->getTrack()));syncInspector();}
     void perform(Command command){
         timeline.cancelDrag();
+        if(command==nextBoundary||command==prevBoundary){
+            const auto bounds=session.clipBoundaries(timeline.selectedTrack);
+            if(auto next=edit_policy::nextBoundary(bounds,timeline.cursor,command==nextBoundary?1:-1)){
+                timeline.cursor=*next;const int cx=timeline.x(timeline.cursor),vx=viewport.getViewPositionX();
+                if(cx<vx||cx>vx+viewport.getViewWidth()-20)viewport.setViewPosition(std::max(0,cx-40),viewport.getViewPositionY());
+                syncInspector();
+            }
+            return;
+        }
         if(command==modeShuffle||command==modeSlip||command==modeSpot||command==modeGrid){setEditMode(command==modeShuffle?EditMode::Shuffle:command==modeSlip?EditMode::Slip:command==modeSpot?EditMode::Spot:EditMode::Grid);return;}
         if(command==toolSelector||command==toolTrimmer||command==toolGrabber||command==toolSmart){setTool(command==toolSelector?0:command==toolTrimmer?1:command==toolGrabber?2:3);return;}
         if(command==cycleEditMode){setEditMode(EditMode((int(timeline.mode)+1)%4));return;}
@@ -410,6 +419,7 @@ public:
             if(command==undoEdit||command==redoEdit){juce::var selectedId;if(auto* clip=timeline.selection())selectedId=clip->state.getProperty("id");if(command==undoEdit)session.undo();else session.redo();timeline.selected=-1;if(!selectedId.isVoid()){auto clips=session.clips();for(int i=0;i<clips.size();++i)if(clips[i]->state.getProperty("id")==selectedId){timeline.selected=i;break;}}syncInspector();return;}
             if(command==recovery){session.checkpoint();return;}
             auto* c=timeline.selection();require(c!=nullptr,"Select a clip first");
+            if(command==healClip){auto* merged=session.heal(*c);timeline.selected=-1;if(merged!=nullptr){auto clips=session.clips();for(int i=0;i<clips.size();++i)if(clips[i]==merged){timeline.selected=i;break;}}syncInspector();return;}
             auto pos=editSampleValue(cursor);
             if(command==splitClip)session.split(*c,pos);
             if(command==copyClip)session.duplicate(*c,pos);
@@ -437,7 +447,7 @@ public:
   if(index==1){item(undoEdit,"撤销");item(redoEdit,"重做");item(copyClip,"复制到光标");item(removeClip,"删除片段");}
   if(index==2){m.addItem(1,zh("轨道列表"),true,showLeft);m.addItem(2,zh("片段列表"),true,showRight);m.addItem(3,zh("片段属性"),true,bottomMode==1);m.addItem(4,zh("路由属性"),true,bottomMode==3);m.addSeparator();m.addItem(5,zh("恢复默认布局"));}
   if(index==3){item(addTrack,"新建音轨");m.addItem(6,zh("新建总线"));item(plugins,"插件链…");}
-  if(index==4){item(splitClip,"在光标处切分");item(moveClip,"移动至属性起点");item(trimClip,"按属性范围裁剪");item(envelope,"应用增益与淡化");item(crossfadeClips,"交叉淡化");}
+  if(index==4){item(splitClip,"在光标处切分");item(healClip,"复原切分");item(moveClip,"移动至属性起点");item(trimClip,"按属性范围裁剪");item(envelope,"应用增益与淡化");item(crossfadeClips,"交叉淡化");}
   if(index==5){m.addItem(7,zh("网格吸附"),true,snap.getToggleState());m.addItem(8,zh("时间码显示：30 fps"),false);}
   if(index==6){item(plugins,"当前轨道插件链…");m.addItem(9,zh("后台任务"));}
   if(index==7){m.addItem(10,zh("DAW 工作站"),false);m.addItem(11,zh("设备播放/录音尚未接入此窗口"),false);}

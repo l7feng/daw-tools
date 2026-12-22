@@ -24,6 +24,7 @@ static void workspaceUiTest(Session& s){
  main.snap.setToggleState(true,juce::dontSendNotification);main.setGrid();check(main.timeline.grid==480&&!main.timeline.tempSnap,"Snap on did not restore grid");
  {auto menu=main.getMenuForIndex(0,juce::String());bool foundSave=false;for(juce::PopupMenu::MenuItemIterator it(menu);it.next();)if(it.getItem().itemID==100+int(MainPanel::saveProject)){foundSave=it.getItem().shortcutKeyDescription=="Ctrl+S"&&it.getItem().text==zh("保存");}check(foundSave&&menu.getNumItems()>5,"File menu lost registered shortcut text");}
  {auto menu=main.getMenuForIndex(1,juce::String());bool undoItem=false,redoItem=false,deleteItem=false;for(juce::PopupMenu::MenuItemIterator it(menu);it.next();){auto& item=it.getItem();if(item.itemID==100+int(MainPanel::undoEdit))undoItem=item.shortcutKeyDescription=="Ctrl+Z";if(item.itemID==100+int(MainPanel::redoEdit))redoItem=item.shortcutKeyDescription=="Ctrl+Shift+Z";if(item.itemID==100+int(MainPanel::removeClip))deleteItem=item.shortcutKeyDescription=="Delete";}check(undoItem&&redoItem&&deleteItem,"Edit menu lost registered shortcut text");}
+ {auto menu=main.getMenuForIndex(4,juce::String());bool splitItem=false,healItem=false;for(juce::PopupMenu::MenuItemIterator it(menu);it.next();){auto& item=it.getItem();if(item.itemID==100+int(MainPanel::splitClip))splitItem=item.text==zh("在光标处切分")&&item.shortcutKeyDescription=="Ctrl+E";if(item.itemID==100+int(MainPanel::healClip))healItem=item.text==zh("复原切分")&&item.shortcutKeyDescription=="Ctrl+H";}check(splitItem&&healItem,"Clip menu missing Ctrl+E/Ctrl+H shortcut text");}
  main.properties.onClick();check(main.gain.isVisible()&&main.viewport.getBottom()<main.getHeight()-100,"Properties panel obscures timeline");main.properties.onClick();main.tasks.onClick();check(main.cancelExport.isVisible()&&main.exportDepth.isVisible(),"Task controls missing");main.tasks.onClick();main.routing.onClick();check(main.outputTrack.isVisible()&&main.applyMix.isVisible(),"Route controls missing");main.routing.onClick();
  for(auto size:std::initializer_list<juce::Point<int>>{{1080,800},{1240,850},{1600,900},{1920,1080}}){main.setSize(size.x,size.y);check(main.ruler.getX()==main.viewport.getX()&&main.ruler.getWidth()==main.viewport.getWidth()&&main.trackViewport.getY()==main.viewport.getY()&&main.trackViewport.getBottom()==main.viewport.getBottom(),"Workspace lane bounds diverged");check(main.viewport.getRight()<=main.clipViewport.getX()&&main.menu.getBounds().getRight()<=size.x,"Workspace overlap");}
  main.setSize(1600,900);main.timeline.cursor=12*48000;main.timeline.selected=1;main.timeline.selectedTrack=1;main.syncInspector();main.viewport.setViewPosition(0,0);main.tools[0].onClick();screenshot("workspace-session.png");
@@ -80,5 +81,36 @@ static void workspaceUiTest(Session& s){
   run(5.0f,78.0f,10.0f,78.0f);check(Session::samples(main.timeline.selection()->getPosition().getStart())==edit_policy::snapToGrid(40000,480),"Smart bottom-left edge did not trim left edge");main.perform(MainPanel::undoEdit);check(Session::samples(main.timeline.selection()->getPosition().getStart())==zero,"Undo after smart left trim failed");
   main.clipList.chosen(3);auto* rightClip=main.timeline.selection();require(rightClip!=nullptr,"Smart right trim fixture missing");auto rightBox=main.timeline.bounds(*rightClip,2);auto rightEnd=Session::samples(rightClip->getPosition().getEnd());const float rx=float(rightBox.getRight()-4),ry=float(rightBox.getY()+rightBox.getHeight()*2/3+4);run(rx,ry,rx-12.0f,ry);check(Session::samples(main.timeline.selection()->getPosition().getEnd())==edit_policy::snapToGrid(int64_t((rx-12.0f)*4000.0f),480)&&Session::samples(main.timeline.selection()->getPosition().getStart())==288000,"Smart bottom-right edge did not trim right edge");main.perform(MainPanel::undoEdit);check(Session::samples(main.timeline.selection()->getPosition().getEnd())==rightEnd,"Undo after smart right trim failed");
   run(60.0f,376.0f,80.0f,376.0f);check(main.timeline.editSelection.start==main.timeline.at(60.0f)&&main.timeline.editSelection.end==main.timeline.at(80.0f)&&main.timeline.selected==-1,"Smart tool on blank area must act as Selector");}
+ // T5 · Ctrl+E 切分 / Ctrl+H 复原切分 / Tab 边界跳转
+ {main.tools[0].onClick();main.setEditMode(EditMode::Grid);main.timeline.selectedTrack=0;main.timeline.cursor=0;main.clipList.chosen(0);
+  const int base=int(s.clips().size());
+  main.cursor.setText("240000",false);
+  main.keyPressed(juce::KeyPress('E',juce::ModifierKeys::ctrlModifier,0));
+  check(int(s.clips().size())==base+1,"Ctrl+E did not split at cursor");
+  int rightIndex=-1;{auto parts=s.clips();for(int i=0;i<parts.size();++i)if(Session::samples(parts[i]->getPosition().getStart())==240000&&Session::samples(parts[i]->getPosition().getEnd())==864000)rightIndex=i;}
+  check(rightIndex>=0,"Ctrl+E split bounds wrong");
+  if(rightIndex>=0){
+   main.clipList.chosen(rightIndex);
+   main.keyPressed(juce::KeyPress('H',juce::ModifierKeys::ctrlModifier,0));
+   check(int(s.clips().size())==base,"Ctrl+H did not heal separation");
+   int merged=0;{auto parts=s.clips();for(auto* c:parts)if(Session::samples(c->getPosition().getStart())==0&&Session::samples(c->getPosition().getEnd())==864000)++merged;}
+   check(merged==1&&main.timeline.selection()!=nullptr&&Session::samples(main.timeline.selection()->getPosition().getEnd())==864000,"Ctrl+H healed bounds or selection wrong");
+   main.perform(MainPanel::undoEdit);check(int(s.clips().size())==base+1,"Undo after Ctrl+H did not restore split");
+   main.perform(MainPanel::undoEdit);check(int(s.clips().size())==base,"Undo after Ctrl+E did not restore clip");
+  }
+  // Tab / Shift+Tab：track0 边界 {0, 576000, 864000, 1440000}
+  main.timeline.selectedTrack=0;main.timeline.cursor=0;
+  auto tab=[&](bool shift){main.keyPressed(juce::KeyPress(juce::KeyPress::tabKey,shift?juce::ModifierKeys::shiftModifier:0,0));};
+  tab(false);check(main.timeline.cursor==576000,"Tab did not jump to next clip boundary");
+  tab(false);check(main.timeline.cursor==864000,"Tab second jump wrong");
+  tab(false);check(main.timeline.cursor==1440000,"Tab third jump wrong");
+  tab(false);check(main.timeline.cursor==1440000,"Tab at last boundary must stay put");
+  tab(true);check(main.timeline.cursor==864000,"Shift+Tab did not jump back");
+  tab(true);check(main.timeline.cursor==576000,"Shift+Tab second back wrong");
+  tab(true);check(main.timeline.cursor==0,"Shift+Tab to first boundary wrong");
+  tab(true);check(main.timeline.cursor==0,"Shift+Tab at first boundary must stay put");
+  main.perform(MainPanel::nextBoundary);check(main.timeline.cursor==576000,"nextBoundary perform wrong");
+  main.perform(MainPanel::prevBoundary);check(main.timeline.cursor==0,"prevBoundary perform wrong");
+ }
  check(s.engine.getDeviceManager().deviceManager.getCurrentAudioDevice()==nullptr,"GUI test opened physical audio");auto* result=new juce::DynamicObject;result->setProperty("checks",checks);result->setProperty("scope","native component callbacks, layout and rendering; physical mouse/keyboard separately");result->setProperty("physical_device_opened",false);s.root.getChildFile("workspace-result.json").replaceWithText(juce::JSON::toString(juce::var(result)));
 }

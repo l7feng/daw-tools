@@ -73,6 +73,16 @@ static void editPolicyTest(Session& original){
         check(edit_policy::zoneTool(Z::Selector)==0&&edit_policy::zoneTool(Z::TrimmerLeft)==1&&edit_policy::zoneTool(Z::TrimmerRight)==1&&edit_policy::zoneTool(Z::Grabber)==2&&edit_policy::zoneTool(Z::None)==0,"zoneTool mapping");
     }
 
+    // T5 · Tab/Shift+Tab 边界跳转（纯函数）
+    {
+        const std::vector<int64_t> bounds={0,48000,96000,144000};
+        check(edit_policy::nextBoundary(bounds,0,1)==48000&&edit_policy::nextBoundary(bounds,48000,1)==96000&&edit_policy::nextBoundary(bounds,144000,1)==std::nullopt,"nextBoundary forward");
+        check(edit_policy::nextBoundary(bounds,120000,1)==144000&&edit_policy::nextBoundary(bounds,48001,1)==96000,"nextBoundary between bounds");
+        check(edit_policy::nextBoundary(bounds,144000,-1)==96000&&edit_policy::nextBoundary(bounds,96000,-1)==48000&&edit_policy::nextBoundary(bounds,0,-1)==std::nullopt,"nextBoundary backward");
+        check(edit_policy::nextBoundary(bounds,120000,-1)==96000&&edit_policy::nextBoundary(bounds,1,-1)==0,"nextBoundary backward between bounds");
+        check(!edit_policy::nextBoundary(bounds,48000,0).has_value(),"nextBoundary direction 0");
+    }
+
     // T3-A2 · Shuffle 接入 Session：一次性落位 / 删除 ripple 都只占一步 undo
     {
         auto dir=original.root.getChildFile("edit-policy");require(dir.createDirectory().wasOk(),"edit-policy directory failed");Session s(dir);
@@ -90,6 +100,40 @@ static void editPolicyTest(Session& original){
         s.removeWithRipple(*live[1],{{live[2],96000}});
         check(s.clips().size()==3&&ordered(0)==V{0,96000}&&ordered(1)==V{0},"removeWithRipple did not close the gap");
         s.undo();check(s.clips().size()==4&&ordered(0)==V{0,96000,192000},"Shuffle remove was not a single undo step");
+    }
+
+    // T5 · Heal Separation（Ctrl+H）：校验 + 一步 undo + 渲染等价
+    {
+        using V=std::vector<int64_t>;
+        auto dir=original.root.getChildFile("edit-policy-heal");require(dir.createDirectory().wasOk(),"heal directory failed");Session s(dir);
+        auto file=dir.getChildFile("ramp.wav");juce::AudioBuffer<float> ramp(1,96000);for(int i=0;i<96000;++i)ramp.setSample(0,i,0.5f*float(i)/96000.0f-0.25f);
+        juce::WavAudioFormat wav;juce::AudioFormatWriter* raw=wav.createWriterFor(file.createOutputStream().release(),48000,1,32,{},0);require(raw!=nullptr,"heal fixture writer failed");std::unique_ptr<juce::AudioFormatWriter> writer(raw);require(writer->writeFromAudioSampleBuffer(ramp,0,96000),"heal fixture write failed");writer.reset();
+        s.addTrack();s.addTrack();s.importAudio(file,0,0);s.addTrack();
+        auto* second=s.split(*s.clips()[0],48000);require(second!=nullptr&&s.clips().size()==2,"heal fixture split failed");
+        check(s.clipBoundaries(0)==V{0,48000,96000}&&s.clipBoundaries(1)==V{0}&&s.clipBoundaries()==V{0,48000,96000}&&s.clipBoundaries(2)==V{0},"clipBoundaries per-track/all-track");
+        auto startsOf=[&]{V v;for(auto* c:s.clips())v.push_back(Session::samples(c->getPosition().getStart()));return v;};
+        check(startsOf()==V{0,48000},"heal fixture starts");
+        // ① 非紧邻：移动右段后 heal 必须被拒
+        s.move(*s.clips()[1],60000);bool rejected=false;try{s.heal(*s.clips()[1]);}catch(const std::exception&){rejected=true;}
+        check(rejected&&s.clips().size()==2&&startsOf()==V{0,60000},"heal must reject non-adjacent clip");
+        s.undo();check(startsOf()==V{0,48000},"undo after rejected move failed");
+        // ② 同轨紧邻但源偏移不连续：裁前段右端并把后段挪到紧贴处 → 必须被拒
+        s.trim(*s.clips()[0],0,24000);s.move(*s.clips()[1],24000);
+        check(Session::samples(s.clips()[0]->getPosition().getEnd())==24000&&startsOf()==V{0,24000},"heal offset fixture wrong");
+        rejected=false;try{s.heal(*s.clips()[1]);}catch(const std::exception&){rejected=true;}
+        check(rejected&&s.clips().size()==2,"heal must reject discontinuous source offsets");
+        s.undo();s.undo();check(s.clips().size()==2&&Session::samples(s.clips()[0]->getPosition().getEnd())==48000&&startsOf()==V{0,48000},"undo after offset fixture failed");
+        // ③ 分两段渲染 vs 复原后单段渲染
+        auto splitOut=dir.getChildFile("split.wav");s.render(splitOut,128,96000);auto splitAudio=readWave(splitOut,96000);
+        auto* healed=s.heal(*s.clips()[1]);
+        check(healed!=nullptr&&s.clips().size()==1,"heal did not merge clip pair");
+        check(startsOf()==V{0}&&Session::samples(s.clips()[0]->getPosition().getEnd())==96000,"heal merged bounds wrong");
+        check(std::llround(healed->getPosition().getOffset().inSeconds()*48000.0)==0,"heal must keep the preceding clip offset");
+        auto healedOut=dir.getChildFile("healed.wav");s.render(healedOut,128,96000);auto healedAudio=readWave(healedOut,96000);
+        float maxError=0;for(int c=0;c<splitAudio.getNumChannels();++c)for(int n=0;n<96000;++n)maxError=std::max(maxError,std::abs(splitAudio.getSample(c,n)-healedAudio.getSample(c,n)));
+        check(splitAudio.getNumChannels()==healedAudio.getNumChannels()&&maxError<1e-6f,"healed render diverged from split render");
+        // ④ 单步 undo 回到切分态
+        s.undo();check(s.clips().size()==2&&startsOf()==V{0,48000}&&Session::samples(s.clips()[1]->getPosition().getEnd())==96000,"heal must undo in a single step");
     }
 
     auto* result=new juce::DynamicObject;result->setProperty("checks",checks);result->setProperty("scope","command registry and pure edit policy helpers");
