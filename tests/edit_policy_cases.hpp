@@ -32,6 +32,13 @@ static void editPolicyTest(Session& original){
     // T2 · TimeRange
     {TimeRange range;check(!range.valid(),"Empty TimeRange must be invalid");range.start=4800;range.end=4800;check(!range.valid(),"Zero-length TimeRange must be invalid");range.end=4801;check(range.valid(),"Non-empty TimeRange must be valid");}
 
+    // T3-A1 · 网格与落点换算
+    check(edit_policy::effectiveGrid(true,1,false)==480&&edit_policy::effectiveGrid(true,2,false)==4800&&edit_policy::effectiveGrid(true,3,false)==48000,"effectiveGrid snapped sizes");
+    check(edit_policy::effectiveGrid(false,1,false)==1&&edit_policy::effectiveGrid(false,3,false)==1&&edit_policy::effectiveGrid(false,1,true)==480&&edit_policy::effectiveGrid(false,3,true)==48000,"effectiveGrid snap/tempSnap");
+    check(edit_policy::snapToGrid(470,480)==480&&edit_policy::snapToGrid(239,480)==0&&edit_policy::snapToGrid(240,480)==480&&edit_policy::snapToGrid(240,1)==240&&edit_policy::snapToGrid(0,480)==0,"snapToGrid rounding");
+    check(edit_policy::rawSampleAt(12.0,12.0)==48000&&edit_policy::rawSampleAt(-5.0,12.0)==0&&edit_policy::rawSampleAt(0.5,1.0)==24000,"rawSampleAt scale/clamp");
+    check(edit_policy::dragTarget(240,200,480,true)==480&&edit_policy::dragTarget(240,200,480,false)==440&&edit_policy::dragTarget(100,-500,480,false)==0,"dragTarget grid vs slip");
+
     auto* result=new juce::DynamicObject;result->setProperty("checks",checks);result->setProperty("scope","command registry and pure edit policy helpers");
     original.root.getChildFile("edit-policy-result.json").replaceWithText(juce::JSON::toString(juce::var(result)));
 }

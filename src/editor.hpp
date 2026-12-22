@@ -90,13 +90,14 @@ class SyncViewport final:public juce::Viewport {public:std::function<void(juce::
 struct TimeRange{int64_t start=0,end=0;bool valid()const{return end>start;}};
 class Timeline final:public juce::Component,private juce::ChangeListener {
 public:
-  Session& session;int selected=-1,selectedTrack=0;int64_t cursor=0,grid=480;TimeRange editSelection,playRange;double scale=12;int tool=0;bool dragging=false;
+  Session& session;int selected=-1,selectedTrack=0;int64_t cursor=0,grid=480;TimeRange editSelection,playRange;double scale=12;int tool=0;bool dragging=false;EditMode mode=EditMode::Grid;bool shuffleLocked=false,tempSnap=false;edit_policy::ToolZone zone=edit_policy::ToolZone::None;
  std::function<void()> changed;std::function<void(std::function<void()>)> execute;
  juce::AudioFormatManager formats;juce::AudioThumbnailCache cache{24};std::map<juce::String,std::unique_ptr<juce::AudioThumbnail>> thumbnails;
  explicit Timeline(Session& s):session(s){formats.registerBasicFormats();}
  ~Timeline()override{for(auto& item:thumbnails)item.second->removeChangeListener(this);}
  int x(int64_t n)const{return int(std::llround(double(n)*scale/48000.0));}
- int64_t at(float px)const{auto n=std::max<int64_t>(0,std::llround(px*48000.0/scale));return grid>1?std::llround(double(n)/grid)*grid:n;}
+ int64_t atRaw(float px)const{return edit_policy::rawSampleAt(px,scale);}
+ int64_t at(float px)const{auto n=atRaw(px);return grid>1?edit_policy::snapToGrid(n,grid):n;}
  te::Clip* selection()const{auto clips=session.clips();return selected>=0&&selected<clips.size()?clips[selected]:nullptr;}
  int minHeight=500;
  void setMinHeight(int h){h=std::max(240,h);if(h==minHeight)return;minHeight=h;refresh();}
@@ -139,7 +140,20 @@ public:
  void mouseDown(const juce::MouseEvent& e)override{dragging=true;auto tracks=te::getAudioTracks(*session.edit);int row=e.y/EditStyle::rowHeight;selectedTrack=row<tracks.size()?row:-1;cursor=at(e.position.x);editSelection={cursor,cursor};selected=-1;auto clips=session.clips();if(selectedTrack>=0)for(int i=clips.size();--i>=0;)if(clips[i]->getTrack()==tracks[selectedTrack]&&bounds(*clips[i],selectedTrack).contains(e.getPosition())){selected=i;break;}dragX=e.x;if(auto* c=selection()){dragStart=Session::samples(c->getPosition().getStart());dragEnd=Session::samples(c->getPosition().getEnd());trimLeft=e.x<bounds(*c,selectedTrack).getCentreX();}repaint();if(changed)changed();}
  void mouseDoubleClick(const juce::MouseEvent& e)override{dragging=false;const int row=e.y/EditStyle::rowHeight;if(row<int(te::getAudioTracks(*session.edit).size()))return;if(execute)execute([this]{session.begin("Add track");session.addTrack();});}
  void mouseDrag(const juce::MouseEvent& e)override{if(dragging&&tool==0){setTimeSelection(at(float(dragX)),at(e.position.x));repaint();if(changed)changed();}}
- void mouseUp(const juce::MouseEvent& e)override{if(!dragging)return;dragging=false;if(auto* c=selection();c&&std::abs(e.x-dragX)>3&&tool!=0){auto delta=std::llround((e.x-dragX)*48000.0/scale);if(tool==2){auto target=std::max<int64_t>(0,dragStart+delta);if(grid>1)target=std::llround(double(target)/grid)*grid;execute([this,c,target]{session.move(*c,target);});}else{auto edge=at(e.position.x);execute([this,c,edge]{session.trim(*c,trimLeft?edge:dragStart,trimLeft?dragEnd:edge);});}}}
+ void mouseUp(const juce::MouseEvent& e)override{
+  if(!dragging)return;dragging=false;
+  auto* c=selection();if(!c||std::abs(e.x-dragX)<=3)return;
+  const int active=tool==3?edit_policy::zoneTool(zone):tool;
+  if(active==0)return;
+  const int64_t delta=std::llround((e.x-dragX)*48000.0/scale);
+  if(active==2){
+   const int64_t target=edit_policy::dragTarget(dragStart,delta,grid,mode==EditMode::Grid);
+   execute([this,c,target]{session.move(*c,target);});
+   return;
+  }
+  const int64_t edge=at(e.position.x);
+  execute([this,c,edge]{session.trim(*c,trimLeft?edge:dragStart,trimLeft?dragEnd:edge);});
+ }
 private:int dragX=0;int64_t dragStart=0,dragEnd=0;bool trimLeft=false;void changeListenerCallback(juce::ChangeBroadcaster*)override{repaint();}
 };
 class TimeRuler final:public juce::Component {
@@ -283,7 +297,7 @@ public:
   viewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;trackViewport.setViewPosition(0,a.getY());syncingScroll=false;}ruler.scrollX=a.getX();ruler.repaint();};trackViewport.moved=[this](auto a){if(!syncingScroll){syncingScroll=true;viewport.setViewPosition(viewport.getViewPositionX(),a.getY());syncingScroll=false;}};
   nav.chosen=[this](int i){selectTrack(i<te::getAudioTracks(*session.edit).size()?i:-1,true);};clipList.chosen=[this](int i){timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=i;auto* c=session.clips()[i];timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(c->getTrack()));timeline.cursor=Session::samples(c->getPosition().getStart());viewport.setViewPosition(std::max(0,timeline.x(timeline.cursor)-40),timeline.selectedTrack*EditStyle::rowHeight);syncInspector();};
   for(auto& spec:commandSpecs()){auto b=std::make_unique<juce::TextButton>(zh(spec.name));b->setWantsKeyboardFocus(false);b->onClick=[this,cmd=spec.cmd]{perform(cmd);};addChildComponent(*b);buttons.push_back(std::move(b));}
-  const char* modesText[]={"滑移","替换","自由","网格"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i>=2);b.setTooltip(i<2?zh("此编辑模式尚未接入"):zh("切换自由编辑/网格吸附"));b.onClick=[this,i]{snap.setToggleState(i==3,juce::dontSendNotification);setGrid();};}
+  const char* modesText[]={"拖曳","滑动","定点","网格"};const char* modeTips[]={"拖曳模式（Shuffle）：移动或删除后同轨片段自动闭合空档","滑动模式（Slip）：拖动片段不吸附网格","定点模式（Spot）：松开后输入起点采样，确认才移动","网格模式（Grid）：拖动按网格吸附"};for(int i=0;i<4;++i){auto& b=modes[size_t(i)];b.setButtonText(zh(modesText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setTooltip(zh(modeTips[i]));b.onClick=[this,i]{setEditMode(EditMode(i));};}setEditMode(EditMode::Grid);
   const char* toolText[]={"选择","裁剪","抓取"};for(int i=0;i<3;++i){auto& b=tools[size_t(i)];b.setButtonText(zh(toolText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.onClick=[this,i]{setTool(i);};}setTool(0);rowMinus.setWantsKeyboardFocus(false);rowPlus.setWantsKeyboardFocus(false);rowMinus.setTooltip(zh("行高：变窄"));rowPlus.setTooltip(zh("行高：变宽"));rowMinus.onClick=[this]{setRowHeight(EditStyle::rowHeight-EditStyle::rowHeightStep);};rowPlus.onClick=[this]{setRowHeight(EditStyle::rowHeight+EditStyle::rowHeightStep);};
   const char* transportText[]={"|<","<<",">", "■", "录音"};for(int i=0;i<5;++i){auto& b=transport[size_t(i)];b.setButtonText(i==4?zh(transportText[i]):juce::String(transportText[i]));b.setWantsKeyboardFocus(false);addAndMakeVisible(b);b.setEnabled(i==0);b.setTooltip(i==0?zh("定位到工程开头"):i==4?zh("录音工作流暂缓"):zh("设备播放尚未接入此编辑窗口"));}transport[0].onClick=[this]{timeline.cursor=0;viewport.setViewPosition(0,viewport.getViewPositionY());cursor.setText("0",false);updateCounter();timeline.repaint();ruler.repaint();};
 
@@ -305,7 +319,8 @@ public:
  juce::File layoutFile()const{return juce::File(STUDIO_DATA_ROOT).getChildFile("user-gui-layout.xml");}
  void setRowHeight(int value){EditStyle::rowHeight=std::clamp(value,EditStyle::rowHeightMin,EditStyle::rowHeightMax);resized();timeline.refresh();repaint();}
  void setTool(int i){timeline.cancelDrag();timeline.tool=i;for(int j=0;j<3;++j)tools[size_t(j)].setToggleState(i==j,juce::dontSendNotification);timeline.setMouseCursor(i==2?juce::MouseCursor::DraggingHandCursor:i==1?juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::IBeamCursor);}
- void setGrid(){timeline.grid=snap.getToggleState()?(gridSize.getSelectedId()==2?4800:gridSize.getSelectedId()==3?48000:480):1;modes[2].setToggleState(!snap.getToggleState(),juce::dontSendNotification);modes[3].setToggleState(snap.getToggleState(),juce::dontSendNotification);}
+ void setEditMode(EditMode m){timeline.cancelDrag();timeline.mode=m;for(int i=0;i<4;++i)modes[size_t(i)].setToggleState(i==int(m),juce::dontSendNotification);}
+ void setGrid(){timeline.grid=edit_policy::effectiveGrid(snap.getToggleState(),gridSize.getSelectedId(),timeline.tempSnap);}
  void updateCounter(){counter.setText(EditStyle::timecode(timeline.cursor)+"\n"+EditStyle::clock(timeline.cursor),juce::dontSendNotification);ruler.repaint();}
  void selectTrack(int index,bool reveal){timeline.cancelDrag();timeline.selectedTrack=index;timeline.selected=-1;if(reveal)viewport.setViewPosition(viewport.getViewPositionX(),(index<0?te::getAudioTracks(*session.edit).size():index)*EditStyle::rowHeight);syncInspector();grabKeyboardFocus();}
  void showPlugins(int index){inlineEditor.reset();pluginWindow=std::make_unique<PluginsWindow>(session,index);}
@@ -337,6 +352,7 @@ public:
     void import(const juce::File& f){int track=std::clamp(timeline.selectedTrack,0,te::getAudioTracks(*session.edit).size());auto* imported=session.importAudio(f,track,timeline.cursor);timeline.cancelDrag();timeline.clearTimeSelection();timeline.selected=session.clips().indexOf(imported);timeline.selectedTrack=te::getAudioTracks(*session.edit).indexOf(dynamic_cast<te::AudioTrack*>(imported->getTrack()));syncInspector();}
     void perform(Command command){
         timeline.cancelDrag();
+        if(command==modeShuffle||command==modeSlip||command==modeSpot||command==modeGrid){setEditMode(command==modeShuffle?EditMode::Shuffle:command==modeSlip?EditMode::Slip:command==modeSpot?EditMode::Spot:EditMode::Grid);return;}
         if(command==plugins){action([this]{showPlugins(timeline.selectedTrack);});return;}
         if(command==importFile||command==openProject||command==saveCopy||command==exportWave||command==saveUserTemplate||command==openUserTemplate||command==relinkMedia){choose(command);return;}
         action([this,command]{
@@ -385,9 +401,12 @@ public:
   if(auto* spec=findCommandForKey(key);spec&&spec->cmd==saveProject){perform(saveProject);return true;}
   auto* focus=juce::Component::getCurrentlyFocusedComponent();for(auto* c=focus;c&&c!=this;c=c->getParentComponent())if(dynamic_cast<juce::TextEditor*>(c)||dynamic_cast<juce::ComboBox*>(c))return false;
   if(key.isKeyCode(juce::KeyPress::escapeKey)){timeline.cancelDrag();return true;}
+  // Shift+F4：按住期间临时吸附（松开在 keyStateChanged 里恢复）。
+  if(key.getKeyCode()==juce::KeyPress::F4Key&&key.getModifiers().isShiftDown()){timeline.tempSnap=true;setGrid();return true;}
   if(auto* spec=findCommandForKey(key)){perform(spec->cmd);return true;}
   return false;
  }
+ bool keyStateChanged(bool)override{if(timeline.tempSnap&&(!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F4Key)||!juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown())){timeline.tempSnap=false;setGrid();}return false;}
  bool isInterestedInFileDrag(const juce::StringArray& files)override{for(auto f:files)if(juce::File(f).hasFileExtension("wav;bwf;aif;aiff;flac"))return true;return false;}
  void filesDropped(const juce::StringArray& files,int x,int y)override{action([this,files,x,y]{auto pos=timeline.getLocalPoint(this,juce::Point<int>{x,y});if(viewport.getBounds().contains(x,y)){timeline.cursor=timeline.at(float(pos.x));int row=pos.y/EditStyle::rowHeight;timeline.selectedTrack=std::min(row,te::getAudioTracks(*session.edit).size());}for(auto& f:files)import(juce::File(f));});}
  void timerCallback()override{syncRows();if(inputProbe)writeInputProbe();if(exportJob.active){try{juce::String result;if(exportJob.poll(result))status.setText(result=="cancelled"?zh("导出已取消；未生成目标文件"):zh("导出完成：")+result,juce::dontSendNotification);else status.setText(zh("后台导出：")+juce::String(int(exportJob.progress()*100))+"%",juce::dontSendNotification);}catch(const std::exception& e){status.setText(zh("导出失败：")+juce::String::fromUTF8(e.what()),juce::dontSendNotification);}}cancelExport.setEnabled(exportJob.active);if(++snapshotTicks<300)return;snapshotTicks=0;auto changed=session.edit->getTimeOfLastChange().toMilliseconds();if(session.edit->hasChangedSinceSaved()&&changed>lastSnapshot){action([this,changed]{session.checkpoint();lastSnapshot=changed;});}}
