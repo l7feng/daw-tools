@@ -29,6 +29,9 @@ static void editPolicyTest(Session& original){
     check(MainPanel::shortcutText(MainPanel::findCommand(MainPanel::modeShuffle)->altKey.value())=="Alt+1","Shortcut text for Alt+1");
     check(MainPanel::shortcutText(MainPanel::findCommand(MainPanel::redoEdit)->key)=="Ctrl+Shift+Z","Shortcut text for redo");
 
+    // T2 · TimeRange
+    {TimeRange range;check(!range.valid(),"Empty TimeRange must be invalid");range.start=4800;range.end=4800;check(!range.valid(),"Zero-length TimeRange must be invalid");range.end=4801;check(range.valid(),"Non-empty TimeRange must be valid");}
+
     auto* result=new juce::DynamicObject;result->setProperty("checks",checks);result->setProperty("scope","command registry and pure edit policy helpers");
     original.root.getChildFile("edit-policy-result.json").replaceWithText(juce::JSON::toString(juce::var(result)));
 }
